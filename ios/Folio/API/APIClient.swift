@@ -12,6 +12,8 @@ enum APIError: LocalizedError {
     }
 }
 
+private struct ServerErrorBody: Decodable { let error: String }
+
 final class APIClient: @unchecked Sendable {
     let base: URL
     var token: String
@@ -48,8 +50,7 @@ final class APIClient: @unchecked Sendable {
         let code = (res as? HTTPURLResponse)?.statusCode ?? 0
         if code == 401 { throw APIError.unauthorized }
         if !(200..<300).contains(code) {
-            struct E: Decodable { let error: String }
-            throw APIError.server((try? JSONDecoder().decode(E.self, from: data).error) ?? "Server error (\(code))")
+            throw APIError.server((try? JSONDecoder().decode(ServerErrorBody.self, from: data).error) ?? "Server error (\(code))")
         }
         return try JSONDecoder().decode(T.self, from: data)
     }
