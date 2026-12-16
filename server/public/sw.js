@@ -1,5 +1,5 @@
 // Folio service worker: app shell network-first, books/covers/fonts cache-first (offline reading).
-const SHELL = 'folio-shell-v2', BOOKS = 'folio-books-v1', ASSETS = 'folio-assets-v2';
+const SHELL = 'folio-shell-v3', BOOKS = 'folio-books-v1', ASSETS = 'folio-assets-v2';
 self.addEventListener('install', e => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil((async () => {
   for (const k of await caches.keys()) if (![SHELL, BOOKS, ASSETS].includes(k)) await caches.delete(k);

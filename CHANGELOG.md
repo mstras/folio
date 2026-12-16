@@ -2,7 +2,7 @@
 
 All notable changes to Folio are documented here. Versions follow [Semantic Versioning](https://semver.org/); while Folio is pre-1.0, minor versions may include breaking changes.
 
-## [Unreleased]
+## [0.3.1] - 2026-12-16
 
 ### Fixed
 - Audiobookshelf libraries are labelled "Audiobookshelf" on the home screen instead of "OPDS catalog".
