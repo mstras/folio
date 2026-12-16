@@ -39,7 +39,7 @@ struct SettingsView: View {
                 LabeledContent("Address", value: model.api?.base.host ?? "")
                 Button("Sign out", role: .destructive) { model.signOut() }
             }
-            Section { } footer: { Text("Folio 1.0").frame(maxWidth: .infinity) }
+            Section { } footer: { Text("Folio \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")").frame(maxWidth: .infinity) }
         }
         .navigationTitle("Settings")
         .task { settings = try? await model.api?.send("/api/settings") }

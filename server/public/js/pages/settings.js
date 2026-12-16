@@ -57,7 +57,8 @@ export function Settings() {
   const [editing, setEditing] = useState(null);
   const [s, setS] = useState(null);
   const [p, setP] = useState(prefs());
-  useEffect(() => { get('/api/settings').then(setS); }, []);
+  const [version, setVersion] = useState('');
+  useEffect(() => { get('/api/settings').then(setS); get('/api/auth').then(a => setVersion(a.version)).catch(() => {}); }, []);
   const save = async (patch) => { const n = await put('/api/settings', patch); setS(n); toast('Saved'); };
   const ai = s?.ai || {};
   const setAi = (k) => (e) => setS({ ...s, ai: { ...ai, [k]: e.target.value } });
@@ -115,7 +116,7 @@ export function Settings() {
       </section>`}
 
       <section class="card"><h2>Account</h2><div class="row" style="margin-top:12px"><span class="grow muted">Signed in on this device</span><button class="btn sm" onClick=${async () => { await post('/api/logout'); location.reload(); }}>Sign out</button></div></section>
-      <div class="faint" style="font-size:12.5px;text-align:center">Folio 1.0.0</div>
+      <div class="faint" style="font-size:12.5px;text-align:center">Folio ${version}</div>
     </div>
   </div>`;
 }

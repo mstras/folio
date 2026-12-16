@@ -12,6 +12,7 @@ import { aiConfigured } from './llm.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
+const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
 const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '2mb' }));
@@ -27,7 +28,7 @@ const TOKEN = crypto.createHmac('sha256', config.secret).update('folio:' + confi
 const tokenOf = (req) => (req.headers.authorization || '').replace(/^Bearer\s+/i, '') || (req.headers.cookie || '').match(/folio_token=([a-f0-9]+)/)?.[1] || req.query.token || '';
 const authed = (req) => !config.password || crypto.timingSafeEqual(Buffer.from(tokenOf(req).padEnd(64, '0').slice(0, 64)), Buffer.from(TOKEN));
 
-app.get('/api/auth', (req, res) => res.json({ required: !!config.password, ok: authed(req), version: '1.0.0' }));
+app.get('/api/auth', (req, res) => res.json({ required: !!config.password, ok: authed(req), version: VERSION }));
 app.post('/api/login', (req, res) => {
   if (!config.password) return res.json({ token: '' });
   const ok = typeof req.body?.password === 'string' && crypto.timingSafeEqual(crypto.createHash('sha256').update(req.body.password).digest(), crypto.createHash('sha256').update(config.password).digest());
@@ -323,4 +324,4 @@ for (const f of ['fraunces', 'inter', 'literata', 'atkinson-hyperlegible', 'open
 app.use(express.static(path.join(ROOT, 'public'), { maxAge: 0, etag: true }));
 app.get(/^\/(?!api\/).*/, (req, res) => res.sendFile(path.join(ROOT, 'public', 'index.html')));
 
-app.listen(config.port, () => console.log(`Folio listening on :${config.port} (data: ${config.dataDir}, auth: ${config.password ? 'on' : 'off'}, ai: ${getSettings().ai.provider || 'none'})`));
+app.listen(config.port, () => console.log(`Folio ${VERSION} listening on :${config.port} (data: ${config.dataDir}, auth: ${config.password ? 'on' : 'off'}, ai: ${getSettings().ai.provider || 'none'})`));
