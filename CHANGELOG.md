@@ -2,6 +2,13 @@
 
 All notable changes to Folio are documented here. Versions follow [Semantic Versioning](https://semver.org/); while Folio is pre-1.0, minor versions may include breaking changes.
 
+## [Unreleased]
+
+### Changed
+- New Folio logo and design language: book spines on a shelf, with the newest one leaning in, in solid amber shades tuned for dark and light mode.
+- New app icons: web/PWA (including maskable), iOS light, dark and tinted, and a favicon that follows the browser's theme.
+- Loading indicators use the shelf motif in place of a spinner (static when reduced motion is on).
+
 ## [0.1.0] — 2026-12-16
 
 First public preview.

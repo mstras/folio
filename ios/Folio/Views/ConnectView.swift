@@ -12,7 +12,7 @@ struct ConnectView: View {
             Theme.background.ignoresSafeArea()
             RadialGradient(colors: [Theme.accent.opacity(0.22), .clear], center: .top, startRadius: 0, endRadius: 420).ignoresSafeArea()
             VStack(spacing: 18) {
-                Image(systemName: "book.pages").font(.system(size: 44)).foregroundStyle(Theme.accent)
+                FolioMark().frame(width: 72, height: 72)
                 Text("Folio").font(Theme.display(40))
                 Text("Connect to your Folio server to see your libraries.").foregroundStyle(.secondary).multilineTextAlignment(.center)
                 VStack(spacing: 12) {

@@ -113,6 +113,7 @@ struct HomeView: View {
 
     private var emptyState: some View {
         VStack(alignment: .leading, spacing: 10) {
+            FolioMark().frame(width: 52, height: 52).padding(.bottom, 6)
             Text("WELCOME TO FOLIO").font(.caption.weight(.semibold)).kerning(1.2).foregroundStyle(.secondary)
             Text("Connect your first library").font(Theme.display(26))
             Text("Add your Calibre-Web, Komga or Kavita OPDS address in Settings and your newest books will show up here.").foregroundStyle(.secondary)

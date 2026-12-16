@@ -159,7 +159,7 @@ struct RecapSheet: View {
                     else if let r = job?.result, job?.status == "done" { RecapMarkdown(text: r) }
                     else {
                         VStack(spacing: 12) {
-                            ProgressView()
+                            ShelfLoader(size: 34)
                             Text(job?.stage ?? "Getting ready…").foregroundStyle(.secondary)
                             if let t = job?.total, t > 1 { ProgressView(value: Double(job?.done ?? 0), total: Double(t)).frame(width: 200); Text("Long books take a minute the first time.").font(.caption).foregroundStyle(.tertiary) }
                         }.frame(maxWidth: .infinity).padding(.vertical, 40)

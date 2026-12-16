@@ -222,7 +222,7 @@ private struct EPUBReaderContent: View {
             .opacity(model.opened ? 1 : 0)
             if !model.opened {
                 VStack(spacing: 14) {
-                    if let e = model.error { Text(e).foregroundStyle(.red).multilineTextAlignment(.center); Button("Close") { dismiss() } } else { ProgressView() }
+                    if let e = model.error { Text(e).foregroundStyle(.red).multilineTextAlignment(.center); Button("Close") { dismiss() } } else { ShelfLoader() }
                 }
             }
             if chrome { chromeOverlay.transition(.opacity) }

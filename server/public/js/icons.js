@@ -1,7 +1,10 @@
 import { html } from '/vendor/preact-htm.mjs';
 const I = (d, s = 20) => ({ size = s, ...p } = {}) => html`<svg width=${size} height=${size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ...${p}>${d}</svg>`;
 export const Icon = {
-  logo: I(html`<path d="M4 5.5C4 4.7 4.7 4 5.5 4H10a2 2 0 0 1 2 2v14a2 2 0 0 0-2-2H5.5c-.8 0-1.5-.7-1.5-1.5z"/><path d="M20 5.5c0-.8-.7-1.5-1.5-1.5H14a2 2 0 0 0-2 2v14a2 2 0 0 1 2-2h4.5c.8 0 1.5-.7 1.5-1.5z"/>`),
+  logo: ({ size = 24 } = {}) => html`<svg class="brand-mark" width=${size} height=${size} viewBox="60.6 37.9 470 470" aria-hidden="true">
+    <rect x="96" y="150" width="70" height="262" rx="14" fill="var(--brand-deep)"/><rect x="186" y="110" width="70" height="302" rx="14" fill="var(--brand-mid)"/>
+    <rect x="276" y="176" width="70" height="236" rx="14" fill="var(--brand-main)"/><rect x="366" y="118" width="70" height="300" rx="14" fill="var(--brand-main)" transform="rotate(14 436 412)"/>
+    <rect x="84" y="424" width="360" height="12" rx="6" fill="var(--brand-deep)"/></svg>`,
   home: I(html`<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>`),
   library: I(html`<rect x="3" y="4" width="4" height="16" rx="1"/><rect x="9" y="4" width="4" height="16" rx="1"/><path d="m15.5 5.2 3.8-1 3.2 15.5-3.8.9z"/>`),
   stats: I(html`<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>`),

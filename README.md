@@ -1,4 +1,9 @@
-# Folio
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/lockup.svg">
+    <img src="docs/brand/lockup-light.svg" alt="Folio" width="300">
+  </picture>
+</p>
 
 A self-hosted reading app for your OPDS libraries (Calibre-Web, Calibre, Komga, Kavita), with a web/PWA reader and a native iPhone & iPad app. Its home screen puts **what's new in your library** first.
 
@@ -87,6 +92,14 @@ cd ios && xcodegen generate && open Folio.xcodeproj
 Set your team in **Signing & Capabilities** for both targets. Bundle IDs default to `com.strasserco.folio` / `com.strasserco.folio.widgets` with App Group `group.com.strasserco.folio`. Change them in `project.yml` if needed. On first launch, enter your Folio server address and password.
 
 The iOS EPUB reader runs the same epub.js engine inside WKWebView (bundled, works offline), so pagination and highlights match the web reader. PDFs use PDFKit and read-aloud uses on-device voices. You can download Enhanced or Premium voices in *Settings → Accessibility → Spoken Content*.
+
+## Brand
+The mark is a row of book spines on a shelf, with the newest one leaning in, a nod to "recently added". It's drawn in three solid amber shades, which are deeper in light mode so they hold up on cream. Logos, app icons (light, dark and tinted) and the favicon are in [`docs/brand`](docs/brand).
+
+| | Main | Mid | Deep |
+|---|---|---|---|
+| Dark mode | `#EAA53C` | `#C38830` | `#A06E25` |
+| Light mode | `#D59536` | `#B27B2B` | `#8E6120` |
 
 ## Development
 

@@ -1,7 +1,10 @@
 // Folio service worker: app shell network-first, books/covers/fonts cache-first (offline reading).
-const SHELL = 'folio-shell-v1', BOOKS = 'folio-books-v1', ASSETS = 'folio-assets-v1';
+const SHELL = 'folio-shell-v2', BOOKS = 'folio-books-v1', ASSETS = 'folio-assets-v2';
 self.addEventListener('install', e => self.skipWaiting());
-self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
+self.addEventListener('activate', e => e.waitUntil((async () => {
+  for (const k of await caches.keys()) if (![SHELL, BOOKS, ASSETS].includes(k)) await caches.delete(k);
+  await self.clients.claim();
+})()));
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;

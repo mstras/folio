@@ -84,7 +84,7 @@ struct FeedView: View {
                     if loadingMore { ProgressView().frame(maxWidth: .infinity) }
                 }.padding(20)
             } else if error == nil {
-                ProgressView().padding(60)
+                ShelfLoader().padding(60)
             }
         }
         .background(Theme.background)
@@ -186,7 +186,7 @@ struct SearchResultsView: View {
                         }
                     }
                 }.padding(20)
-            } else { ProgressView().padding(60) }
+            } else { ShelfLoader().padding(60) }
         }
         .task(id: query) {
             try? await Task.sleep(for: .milliseconds(450))

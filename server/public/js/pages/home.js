@@ -80,6 +80,7 @@ export function Home() {
   const coversBySource = (id) => (recent?.items || []).filter(e => e.sourceId === id && e.thumbUrl);
 
   if (sources && sources.length === 0) return html`<div class="hero-empty fade-in">
+    <div style="margin-bottom:18px">${Icon.logo({ size: 56 })}</div>
     <div class="eyebrow">Welcome to Folio</div>
     <h1 class="page-title" style="margin:10px 0 8px">Connect your first library</h1>
     <p class="muted" style="margin:0 0 20px;max-width:560px">Add your Calibre-Web, Komga or Kavita OPDS address and your newest books will show up right here.</p>

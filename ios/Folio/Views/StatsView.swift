@@ -16,7 +16,7 @@ struct StatsView: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         ScrollView {
-            if let s = model.stats { content(s).padding(20) } else { ProgressView().padding(80) }
+            if let s = model.stats { content(s).padding(20) } else { ShelfLoader().padding(80) }
         }
         .background(Theme.background)
         .navigationTitle("Reading")

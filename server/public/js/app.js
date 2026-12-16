@@ -30,7 +30,7 @@ function Shell({ path, children }) {
   const sources = useSources();
   return html`<div class="shell">
     <aside class="side">
-      <div class="brand">${Icon.logo({ size: 26 })} Folio</div>
+      <div class="brand">${Icon.logo({ size: 30 })} Folio</div>
       ${NAV.map(n => html`<${Link} to=${n.to} class=${'nav-item' + (n.match(path) ? ' on' : '')}>${n.icon()} ${n.label}<//>`)}
       ${sources?.length > 0 && html`<div class="side-sub">Libraries</div>
         ${sources.map(s => html`<${Link} to=${`/library/${s.id}`} class=${'nav-item lib-link' + (path === `/library/${s.id}` ? ' on' : '')}><span class="lib-dot" style=${s.color ? { background: s.color } : null}></span>${s.name}<//>`)}`}
@@ -44,7 +44,7 @@ function Login({ onDone }) {
   const [pw, setPw] = useState(''); const [err, setErr] = useState('');
   const submit = async (e) => { e.preventDefault(); try { await post('/api/login', { password: pw }); onDone(); } catch (x) { setErr(x.message); } };
   return html`<div class="login"><form onSubmit=${submit}>
-    <div style="color:var(--accent);display:grid;place-items:center">${Icon.logo({ size: 44 })}</div>
+    <div style="display:grid;place-items:center">${Icon.logo({ size: 64 })}</div>
     <h1 class="page-title">Folio</h1><p class="muted" style="margin:0 0 8px">Your library, beautifully.</p>
     <input class="input" type="password" placeholder="Password" value=${pw} onInput=${e => setPw(e.target.value)} autofocus />
     ${err && html`<div class="error">${err}</div>`}

@@ -1,7 +1,7 @@
 import WidgetKit
 import SwiftUI
 
-private let accent = Color(red: 0.918, green: 0.647, blue: 0.235)
+private let accent = Brand.main
 
 struct Entry: TimelineEntry { let date: Date; let snap: WidgetSnapshot; let cover: UIImage? }
 
@@ -65,7 +65,7 @@ struct NowReadingView: View {
             }
             .widgetURL(e.snap.bookId.flatMap { URL(string: "folio://book/\($0)") })
         } else {
-            VStack(alignment: .leading, spacing: 6) { Image(systemName: "book.closed").foregroundStyle(accent); Text("Nothing on the go").font(.headline); Text("Open Folio to pick a book.").font(.caption).foregroundStyle(.secondary) }
+            VStack(alignment: .leading, spacing: 6) { FolioMark().frame(width: 30, height: 30); Text("Nothing on the go").font(.headline); Text("Open Folio to pick a book.").font(.caption).foregroundStyle(.secondary) }
         }
     }
 }
