@@ -2,7 +2,7 @@
 
 All notable changes to Folio are documented here. Versions follow [Semantic Versioning](https://semver.org/); while Folio is pre-1.0, minor versions may include breaking changes.
 
-## [Unreleased]
+## [0.3.0] — 2026-12-16
 
 ### Added
 - **Comics and manga:** CBZ/CBR reader on web and iOS, with fit page, width or height, right-to-left reading, two-page spreads in landscape, a page grid and page preloading.

@@ -1,9 +1,9 @@
 {
   "name": "folio-server",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
-  "description": "Folio — self-hosted OPDS reading app",
+  "description": "Folio \u2014 self-hosted OPDS reading app",
   "main": "src/index.js",
   "scripts": {
     "start": "node src/index.js",
