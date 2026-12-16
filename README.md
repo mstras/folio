@@ -2,6 +2,8 @@
 
 A self-hosted reading app for your OPDS libraries (Calibre-Web, Calibre, Komga, Kavita), with a web/PWA reader and a native iPhone & iPad app. Its home screen puts **what's new in your library** first.
 
+![Folio home screen](docs/screenshots/home.png)
+
 - **Library-first home.** Continue-reading hero, a **Recently added** shelf merged from every library, and library cards with one-tap shortcuts (Authors, Series, Categories…).
 - **Readers.** EPUB (epub.js) with themes, fonts (including OpenDyslexic and Atkinson Hyperlegible), size, spacing, margins, pages or scroll, and two-page spreads. Also a PDF reader and an audiobook player.
 - **Story so far.** When you open a book you're partway through, Folio offers an AI recap of everything up to your page, and never past it. It works with Gemini, Ollama or any OpenAI-compatible API, and chapter summaries are cached so later recaps are quick.
@@ -10,6 +12,26 @@ A self-hosted reading app for your OPDS libraries (Calibre-Web, Calibre, Komga, 
 - **Stats.** Automatic time tracking, a daily goal, streaks, a reading calendar, a monthly wrap, a yearly goal and achievements.
 - **Widgets (iOS).** *Now reading* and *Reading streak*, including Lock Screen versions.
 - **Sync.** Progress, highlights and stats live on your server, so web and iOS stay in step.
+
+## Screenshots
+
+| Reader | Story so far |
+|---|---|
+| ![EPUB reader, paper theme](docs/screenshots/reader.png) | ![Spoiler-free recap of the story so far](docs/screenshots/story-so-far.png) |
+| **Appearance** | **Recently added** |
+| ![Night theme with the appearance panel](docs/screenshots/reader-night-appearance.png) | ![Recently added from every library](docs/screenshots/recently-added.png) |
+
+![Reading stats: daily goal, streak, yearly goal, week and calendar](docs/screenshots/stats.png)
+
+On a phone (installable as a PWA):
+
+<p>
+  <img src="docs/screenshots/mobile-home.png" width="260" alt="Home on mobile" />
+  <img src="docs/screenshots/mobile-library.png" width="260" alt="Library shortcuts on mobile" />
+  <img src="docs/screenshots/mobile-reader.png" width="260" alt="Reader on mobile" />
+</p>
+
+<sub>Screenshots use a demo library with placeholder books.</sub>
 
 ## Server (Docker)
 

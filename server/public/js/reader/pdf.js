@@ -117,7 +117,7 @@ export function PdfReader({ book }) {
       <button class="icon-btn" onClick=${() => setPanel('type')} aria-label="Appearance">${Icon.type()}</button>
     </div>
     <div class="r-bar bottom"><div class="r-slider"><span>Page ${page}</span>
-      <input type="range" min="1" max=${num || 1} value=${page} onChange=${e => setPage(Number(e.target.value))} /><span>${pct}%</span></div></div>
+      <input type="range" min="1" max=${num || 1} value=${page} style=${{ '--fill': `${num > 1 ? ((page - 1) / (num - 1)) * 100 : 100}%` }} onChange=${e => setPage(Number(e.target.value))} /><span>${pct}%</span></div></div>
     ${tts.on && html`<${TtsBar} playing=${tts.playing} onToggle=${toggleSpeak} onClose=${closeTts} p=${p} set=${set} />`}
     ${panel === 'type' && html`<${TypePanel} kind="pdf" p=${p} set=${set} onClose=${() => setPanel(null)} />`}
     ${panel === 'toc' && html`<${Panel} title="Contents" onClose=${() => setPanel(null)}><div class="toc">

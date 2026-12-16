@@ -37,7 +37,7 @@ function Hero({ book, stats }) {
       <div class="meta">
         <span><b>${pct}%</b> complete</span>
         ${book.progress.chapterTitle && html`<span>${book.progress.chapterTitle}</span>`}
-        ${left != null && left > 0 && html`<span><b>~${fmtMinutes(left)}</b> left</span>`}
+        ${left != null && left > 0 && left < 6000 && html`<span><b>~${fmtMinutes(left)}</b> left</span>`}
         ${book.progress.updatedAt > 0 && html`<span>${timeAgo(book.progress.updatedAt)}</span>`}
       </div>
       <div class="bar"><i style=${{ width: `${pct}%` }}></i></div>

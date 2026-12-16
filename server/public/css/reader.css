@@ -60,3 +60,6 @@
 .audio h1 { font-size: 26px; } .audio .ctrls { display: flex; align-items: center; gap: 22px; }
 .audio .big { width: 76px; height: 76px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; }
 .audio input[type=range] { width: 100%; accent-color: var(--accent); }
+.r-slider input[type=range] { -webkit-appearance: none; appearance: none; height: 4px; border-radius: 4px; background: linear-gradient(var(--accent), var(--accent)) 0 / var(--fill, 0%) 100% no-repeat, color-mix(in srgb, var(--rfg) 18%, transparent); }
+.r-slider input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; background: var(--accent); box-shadow: 0 1px 4px rgba(0,0,0,.3); }
+.r-slider input[type=range]::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: var(--accent); }

@@ -271,7 +271,7 @@ export function EpubReader({ book }) {
       ${back && html`<button class="btn sm r-back" onClick=${() => { const b = back; setBack(null); R.current.rendition.display(b); }}>${Icon.back({ size: 16 })} Back to where you were</button>`}
       <div class="r-slider">
         <span>${slider != null ? `${Math.round(slider / 10)}%` : loc?.chapterTitle || ''}</span>
-        <input type="range" min="0" max="1000" value=${slider ?? Math.round((loc?.percent || 0) * 1000)} disabled=${!hasLocations}
+        <input type="range" min="0" max="1000" value=${slider ?? Math.round((loc?.percent || 0) * 1000)} disabled=${!hasLocations} style=${{ '--fill': `${(slider ?? Math.round((loc?.percent || 0) * 1000)) / 10}%` }}
           onInput=${e => setSlider(Number(e.target.value))}
           onChange=${e => { const v = Number(e.target.value); setSlider(null); jump(R.current.eb.locations.cfiFromPercentage(v / 1000)); }} />
         <span>${hasLocations ? `${pct}%` : 'Indexing…'}</span>
