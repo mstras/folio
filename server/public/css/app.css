@@ -220,3 +220,20 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 /* ---------- Markdown (recap) ---------- */
 .md h2 { font-size: 19px; margin: 22px 0 8px; } .md h2:first-child { margin-top: 0; }
 .md p { margin: 0 0 12px; line-height: 1.7; } .md ul { margin: 0; padding-left: 20px; } .md li { margin: 6px 0; line-height: 1.55; } .md strong { color: var(--text); }
+
+/* ---------- Bookshelf view ---------- */
+.bookshelf { --plank: color-mix(in srgb, var(--brand-deep) 70%, var(--bg)); display: flex; flex-wrap: wrap; align-items: flex-end; column-gap: 5px; padding: 8px 18px 0;
+  background-image: linear-gradient(to bottom, transparent 244px, var(--plank) 244px, color-mix(in srgb, var(--plank) 70%, #000) 256px, transparent 256px, transparent 264px);
+  background-size: 100% 296px; border-radius: 6px; }
+.spine-slot { height: 244px; margin-bottom: 52px; display: flex; align-items: flex-end; }
+.spine { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: space-between; padding: 14px 0 12px; border-radius: 4px 4px 2px 2px; color: #fff8ec; text-align: left; cursor: pointer;
+  background-image: linear-gradient(90deg, rgba(0,0,0,.28), rgba(255,255,255,.14) 18%, rgba(255,255,255,0) 40%, rgba(0,0,0,.08) 80%, rgba(0,0,0,.32));
+  box-shadow: inset 0 -1px 0 rgba(0,0,0,.25), 0 1px 2px rgba(0,0,0,.3); transition: transform .2s cubic-bezier(.2,.8,.2,1); transform-origin: bottom right; }
+.spine:hover, .spine:focus-visible { transform: translateY(-10px); }
+.spine.leaning { transform: rotate(8deg); transform-origin: bottom left; margin-right: 30px; } .spine.leaning:hover { transform: rotate(8deg) translateY(-10px); }
+.spine .st { writing-mode: vertical-rl; font: 600 14px/1.15 var(--display); max-height: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; letter-spacing: .01em; }
+.spine .sa { writing-mode: vertical-rl; font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; opacity: .82; white-space: nowrap; overflow: hidden; max-height: 26%; }
+.spine .band { position: absolute; left: 6px; right: 6px; top: 6px; height: 3px; border-radius: 2px; background: currentColor; opacity: .6; }
+.spine .prog { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--brand-main); border-radius: 0 0 2px 2px; }
+.view-toggle { margin-left: auto; }
+.book-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; } .book-actions .btn { height: 30px; padding: 0 11px; font-size: 12.5px; }

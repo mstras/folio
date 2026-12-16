@@ -1,5 +1,6 @@
 import { html, useState, useEffect, useRef } from '/vendor/preact-htm.mjs';
-import { get, post, put, del, prefs as getPrefs, setPrefs } from '../api.js';
+import { get, post, put, del, prefs as getPrefs, setPrefs, sizeFor } from '../api.js';
+import { Sheet } from '../ui.js';
 import { Icon } from '../icons.js';
 import { toast } from '../ui.js';
 import { useSession, useWakeLock } from './session.js';
@@ -18,15 +19,19 @@ function bookCss(p) {
 html { -webkit-text-size-adjust: 100%; color-scheme: ${['paper', 'sepia'].includes(resolveTheme(p.theme)) ? 'light' : 'dark'}; }
 html, body { background: transparent !important; color: ${t.fg} !important; }
 body * { color: inherit !important; background-color: transparent !important; border-color: color-mix(in srgb, ${t.fg} 25%, transparent) !important; }
-${fam ? `body, p, li, blockquote, dd, dt, div, span, td, em, i, b, strong, a, h1, h2, h3, h4, h5, h6 { font-family: ${fam} !important; }` : ''}
+${p.publisherStyles
+  ? `${fam ? `body, p { font-family: ${fam}; }` : ''}\np { line-height: ${p.lineHeight} !important; }`
+  : `${fam ? `body, p, li, blockquote, dd, dt, div, span, td, em, i, b, strong, a, h1, h2, h3, h4, h5, h6 { font-family: ${fam} !important; }` : ''}
 p, li, blockquote, dd, div { line-height: ${p.lineHeight} !important; }
-p, li, blockquote, dd { text-align: ${p.justify ? 'justify' : 'start'} !important; hyphens: auto; -webkit-hyphens: auto; }
+p, li, blockquote, dd { text-align: ${p.justify ? 'justify' : 'start'} !important; hyphens: auto; -webkit-hyphens: auto; }`}
 a, a * { color: ${t.link} !important; }
 img, svg, video { max-width: 100% !important; height: auto; }
 ::selection { background: rgba(234, 165, 60, .32); }
 ::highlight(folio-tts) { background-color: rgba(234, 165, 60, .38); }
 `;
 }
+
+const isLandscapeNow = () => window.innerWidth > window.innerHeight;
 
 function applyToContents(contents, p) {
   const doc = contents.document; if (!doc?.head) return;
@@ -56,6 +61,7 @@ export function EpubReader({ book }) {
   const [anns, setAnns] = useState([]);
   const [tts, setTts] = useState({ on: false, playing: false });
   const [slider, setSlider] = useState(null);
+  const [defn, setDefn] = useState(null);
   const session = useSession(book.id);
   useWakeLock(p.keepAwake);
   const ready = !!loc;
@@ -75,7 +81,7 @@ export function EpubReader({ book }) {
         const eb = window.ePub(buf);
         const rendition = eb.renderTo(viewerRef.current, { width: '100%', height: '100%', flow: pRef.current.flow === 'scrolled' ? 'scrolled-doc' : 'paginated', spread: pRef.current.spread === 'none' ? 'none' : 'auto', minSpreadWidth: 960, allowScriptedContent: false });
         Object.assign(R.current, { eb, rendition });
-        rendition.themes.fontSize(pRef.current.size + '%');
+        rendition.themes.fontSize(sizeFor(pRef.current) + '%');
         rendition.hooks.content.register((contents) => { applyToContents(contents, pRef.current); bindContents(contents); });
         await eb.ready;
         const flat = []; const walk = (items, depth) => items.forEach(i => { flat.push({ label: i.label.trim(), href: i.href, depth, index: eb.spine.get(i.href.split('#')[0])?.index }); if (i.subitems?.length) walk(i.subitems, depth + 1); });
@@ -101,7 +107,19 @@ export function EpubReader({ book }) {
     })();
     const k = (e) => onKey(e);
     addEventListener('keyup', k);
-    return () => { dead = true; removeEventListener('keyup', k); R.current.speaker?.stop(); try { R.current.rendition?.destroy(); R.current.eb?.destroy(); } catch {} };
+    // Keep the exact place across rotation/resizes: epub.js re-paginates and can drift a page.
+    let rt; let wasLandscape = isLandscapeNow();
+    const onResize = () => {
+      const anchor = R.current.loc?.cfi; clearTimeout(rt);
+      rt = setTimeout(() => {
+        const r = R.current.rendition; if (!r || !anchor) return;
+        const nowLandscape = isLandscapeNow();
+        if (nowLandscape !== wasLandscape) { wasLandscape = nowLandscape; r.themes.fontSize(sizeFor(pRef.current) + '%'); }
+        r.resize(); r.display(anchor);
+      }, 250);
+    };
+    addEventListener('resize', onResize);
+    return () => { dead = true; removeEventListener('keyup', k); removeEventListener('resize', onResize); clearTimeout(rt); R.current.speaker?.stop(); try { R.current.rendition?.destroy(); R.current.eb?.destroy(); } catch {} };
   }, []);
 
   function onRelocated(l, saveTimer, setTimer, quiet) {
@@ -123,7 +141,13 @@ export function EpubReader({ book }) {
     R.current.ttsTurning = false;
   }
 
-  const turn = (dir) => { const r = R.current.rendition; if (!r) return; setSel(null); dir > 0 ? r.next() : r.prev(); };
+  const turn = (dir) => {
+    const r = R.current.rendition; if (!r) return; setSel(null); setDefn(null);
+    const go = dir > 0 ? r.next() : r.prev();
+    if (pRef.current.pageAnim === 'slide' && pRef.current.flow !== 'scrolled' && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      Promise.resolve(go).then(() => viewerRef.current?.animate([{ opacity: 0.35, transform: `translateX(${dir * 26}px)` }, { opacity: 1, transform: 'none' }], { duration: 220, easing: 'cubic-bezier(.2,.8,.2,1)' }));
+    }
+  };
   function onKey(e) {
     if (e.target?.tagName === 'INPUT' || e.target?.tagName === 'SELECT') return;
     if (e.key === 'ArrowRight' || e.key === 'PageDown' || (e.key === ' ' && !e.shiftKey)) turn(1);
@@ -175,6 +199,14 @@ export function EpubReader({ book }) {
     setAnns(x => [...x, a]); drawHighlight(a);
     s.contents.window.getSelection()?.removeAllRanges(); setSel(null);
   }
+  async function lookUp() {
+    const s = sel; if (!s) return;
+    let context = '';
+    try { context = s.contents.range(s.cfi).startContainer.parentElement?.closest('p,li,blockquote,div')?.textContent || ''; } catch {}
+    setDefn({ x: s.x, y: s.y, word: s.text, loading: true }); setSel(null);
+    try { const d = await get(`/api/define?word=${encodeURIComponent(s.text)}&context=${encodeURIComponent(context.slice(0, 400))}&lang=${(document.documentElement.lang || 'en').slice(0, 2)}`); setDefn({ x: s.x, y: s.y, ...d }); }
+    catch (e) { setDefn({ x: s.x, y: s.y, word: s.text, error: e.message }); }
+  }
   async function removeAnnotation(a) {
     await del(`/api/annotations/${a.id}`); setAnns(x => x.filter(y => y.id !== a.id));
     if (a.kind === 'highlight') try { R.current.rendition.annotations.remove(a.locator, 'highlight'); } catch {}
@@ -195,7 +227,7 @@ export function EpubReader({ book }) {
     if (first.current) { first.current = false; return; }
     const r = R.current.rendition; if (!r) return;
     r.getContents().forEach(c => applyToContents(c, p));
-    r.themes.fontSize(p.size + '%');
+    r.themes.fontSize(sizeFor(p) + '%');
     const flow = p.flow === 'scrolled' ? 'scrolled-doc' : 'paginated';
     if (r.settings.flow !== flow) r.flow(flow);
     const spread = p.spread === 'none' ? 'none' : 'auto';
@@ -209,7 +241,13 @@ export function EpubReader({ book }) {
       await Promise.all(r.getContents().map(c => c.document.fonts?.ready).filter(Boolean));
       setTimeout(relayout, 60);
     }, 80);
-  }, [p.theme, p.font, p.size, p.lineHeight, p.margin, p.justify, p.flow, p.spread]);
+  }, [p.theme, p.font, p.size, p.sizeLandscape, p.lineHeight, p.margin, p.justify, p.flow, p.spread, p.publisherStyles]);
+
+  useEffect(() => {
+    if (p.orientationLock === 'auto' || !screen.orientation?.lock) { try { screen.orientation?.unlock?.(); } catch {} return; }
+    screen.orientation.lock(p.orientationLock).catch(() => {});
+    return () => { try { screen.orientation.unlock(); } catch {} };
+  }, [p.orientationLock]);
 
   // ---------- read aloud ----------
   function currentContents() { const r = R.current.rendition; const idx = R.current.loc?.index; return r.getContents().find(c => c.sectionIndex === idx) || r.getContents()[0]; }
@@ -246,11 +284,20 @@ export function EpubReader({ book }) {
   const closeTts = () => { R.current.speaker?.stop(); R.current.ttsPlaying = false; clearTtsHighlight(); setTts({ on: false, playing: false }); session.playing(false); };
   useEffect(() => { if (R.current.ttsPlaying) startSpeaking(); }, [p.voice, p.rate]);
 
+  function scrubLabel(v) {
+    try {
+      const { eb } = R.current; const cfi = eb.locations.cfiFromPercentage(v / 1000);
+      const idx = eb.spine.get(cfi)?.index;
+      return [...(R.current.toc || [])].reverse().find(t => t.index != null && t.index <= idx)?.label || `${Math.round(v / 10)}%`;
+    } catch { return ''; }
+  }
+
   // ---------- render ----------
   const pct = loc ? Math.round(loc.percent * 100) : 0;
   const pagesLeft = loc ? Math.max(0, loc.pages - loc.page) : 0;
   const hasLocations = !!R.current.eb?.locations?.length();
-  return html`<div class=${'reader' + (chrome ? ' chrome' : '')} data-rt=${theme} ref=${rootRef} style=${{ '--rm': `${p.margin}vw` }}>
+  return html`<div class=${'reader' + (chrome ? ' chrome' : '') + (p.texture ? ' textured' : '')} data-rt=${theme} ref=${rootRef} style=${{ '--rm': `${p.margin}vw` }}>
+    ${p.lineGuide && html`<div class="line-guide" aria-hidden="true"><i></i></div>`}
     ${p.flow !== 'scrolled' && html`<div class="r-run top"><span>${loc?.chapterTitle || book.title}</span></div>`}
     <div class=${'viewer' + (p.flow === 'scrolled' ? ' scrolled' : '')} ref=${viewerRef}></div>
     ${p.flow !== 'scrolled' && html`
@@ -263,6 +310,7 @@ export function EpubReader({ book }) {
       <button class="icon-btn" onClick=${() => setPanel('toc')} aria-label="Contents">${Icon.toc()}</button>
       <div class="r-title"><b>${book.title}</b><small>${book.authors}</small></div>
       <button class="icon-btn" onClick=${recap.open} title="Story so far" aria-label="Story so far">${Icon.sparkle()}</button>
+      <button class="icon-btn" onClick=${() => setPanel('chars')} title="Characters" aria-label="Characters">${Icon.user()}</button>
       <button class=${'icon-btn' + (tts.on ? ' on' : '')} onClick=${() => { if (tts.on) closeTts(); else { setTts({ on: true, playing: false }); startSpeaking(); } }} title="Read aloud" aria-label="Read aloud">${Icon.speaker()}</button>
       <button class=${'icon-btn' + (pageBookmark ? ' on' : '')} onClick=${toggleBookmark} title="Bookmark" aria-label="Bookmark">${Icon.bookmark({ fill: pageBookmark ? 'currentColor' : 'none' })}</button>
       <button class="icon-btn" onClick=${() => setPanel('type')} aria-label="Appearance">${Icon.type()}</button>
@@ -271,9 +319,11 @@ export function EpubReader({ book }) {
       ${back && html`<button class="btn sm r-back" onClick=${() => { const b = back; setBack(null); R.current.rendition.display(b); }}>${Icon.back({ size: 16 })} Back to where you were</button>`}
       <div class="r-slider">
         <span>${slider != null ? `${Math.round(slider / 10)}%` : loc?.chapterTitle || ''}</span>
+        <span style="position:relative;flex:1;display:flex">
+        ${slider != null && html`<span class="scrub-bubble" style=${{ left: `${slider / 10}%` }}>${scrubLabel(slider)} · ${Math.round(slider / 10)}%</span>`}
         <input type="range" min="0" max="1000" value=${slider ?? Math.round((loc?.percent || 0) * 1000)} disabled=${!hasLocations} style=${{ '--fill': `${(slider ?? Math.round((loc?.percent || 0) * 1000)) / 10}%` }}
           onInput=${e => setSlider(Number(e.target.value))}
-          onChange=${e => { const v = Number(e.target.value); setSlider(null); jump(R.current.eb.locations.cfiFromPercentage(v / 1000)); }} />
+          onChange=${e => { const v = Number(e.target.value); setSlider(null); jump(R.current.eb.locations.cfiFromPercentage(v / 1000)); }} /></span>
         <span>${hasLocations ? `${pct}%` : 'Indexing…'}</span>
       </div>
     </div>
@@ -281,11 +331,20 @@ export function EpubReader({ book }) {
     ${sel && html`<div class="sel-pop" style=${{ left: sel.x, top: sel.y }}>
       ${Object.entries(HL_COLORS).map(([k, c]) => html`<button class="c" style=${{ background: c }} title=${`Highlight ${k}`} onClick=${() => addHighlight(k)}></button>`)}
       <button class="icon-btn" title="Highlight with note" onClick=${() => addHighlight('yellow', true)}>${Icon.highlight({ size: 17 })}</button>
+      ${sel.text.split(/\s+/).length <= 4 && html`<button class="icon-btn" title="Look up" onClick=${lookUp} style="width:auto;padding:0 8px;font-size:13px;font-weight:600">Define</button>`}
       <button class="icon-btn" title="Copy" onClick=${() => { navigator.clipboard?.writeText(sel.text); toast('Copied'); setSel(null); }}>⧉</button>
     </div>`}
 
+    ${defn && html`<div style="position:absolute;inset:0;z-index:8" onClick=${() => setDefn(null)}></div>
+      <div class="def-pop" style=${{ left: Math.min(Math.max(defn.x, 190), innerWidth - 190), top: Math.min(defn.y + 30, innerHeight - 300) }}>
+        <h4>${defn.word}</h4>${defn.phonetic && html`<div class="faint" style="font-size:13px">${defn.phonetic}</div>`}
+        ${defn.loading ? html`<div class="spin" style="margin-top:12px"></div>` : defn.error ? html`<div class="muted" style="margin-top:8px">${defn.error}</div>`
+          : defn.meanings.map(m => html`${m.partOfSpeech && html`<div class="pos">${m.partOfSpeech}</div>`}<ol>${m.definitions.map(d => html`<li>${d}</li>`)}</ol>`)}
+        ${defn.source === 'ai' && html`<div class="faint" style="font-size:11.5px;margin-top:10px">Explained by AI from the sentence around it.</div>`}
+      </div>`}
     ${tts.on && html`<${TtsBar} playing=${tts.playing} onToggle=${toggleSpeak} onClose=${closeTts} p=${p} set=${set} />`}
     ${panel === 'type' && html`<${TypePanel} p=${p} set=${set} onClose=${() => setPanel(null)} />`}
+    ${panel === 'chars' && html`<${CharactersPanel} book=${book} pos=${R.current.loc ? { chapterIndex: R.current.loc.index, chapterFraction: R.current.loc.frac } : null} onClose=${() => setPanel(null)} />`}
     ${panel === 'toc' && html`<${TocPanel} toc=${toc} loc=${loc} anns=${anns} onJump=${jump} onRemove=${removeAnnotation} bookId=${book.id} onClose=${() => setPanel(null)} />`}
     ${recap.ui}
   </div>`;
@@ -301,5 +360,27 @@ function TocPanel({ toc, loc, anns, onJump, onRemove, onClose, bookId }) {
     ${tab === 'bm' && (bms.length ? bms.map(a => html`<div class="ann" onClick=${() => onJump(a.locator)}><div style="font-weight:600">${a.text}</div><div class="meta"><span>${new Date(a.created_at).toLocaleDateString()}</span><button onClick=${e => { e.stopPropagation(); onRemove(a); }}>Remove</button></div></div>`) : html`<div class="muted">Tap the bookmark icon to save your place.</div>`)}
     ${tab === 'hl' && html`${hls.length > 0 && html`<a class="btn sm" style="margin-bottom:10px" href=${`/api/books/${bookId}/annotations/export`} download>${Icon.download({ size: 16 })} Export as Markdown</a>`}
       ${hls.length ? hls.map(a => html`<div class="ann" style=${{ '--hl': HL_COLORS[a.color] }} onClick=${() => onJump(a.locator)}><q>${a.text}</q>${a.note && html`<div class="note">${a.note}</div>`}<div class="meta"><span>${a.chapter_title}</span><button onClick=${e => { e.stopPropagation(); onRemove(a); }}>Remove</button></div></div>`) : html`<div class="muted">Select text while reading to highlight it.</div>`}`}
+  <//>`;
+}
+
+function CharactersPanel({ book, pos, onClose }) {
+  const [job, setJob] = useState(null); const [err, setErr] = useState('');
+  useEffect(() => {
+    let dead = false, t;
+    (async () => {
+      try {
+        const { jobId } = await post(`/api/books/${book.id}/characters`, pos || {});
+        const poll = async () => { if (dead) return; const j = await get(`/api/recap/${jobId}`); setJob(j); if (j.status === 'running') t = setTimeout(poll, 1500); else if (j.status === 'error') setErr(j.error); };
+        poll();
+      } catch (e) { setErr(e.message); }
+    })();
+    return () => { dead = true; clearTimeout(t); };
+  }, []);
+  let list = []; try { if (job?.status === 'done') list = JSON.parse(job.result); } catch {}
+  return html`<${Panel} title="Characters" side="right" onClose=${onClose}>
+    <div class="faint" style="font-size:12.5px;margin-bottom:12px">Everyone you've met so far${book.series ? `, including earlier books in ${book.series}` : ''}. No spoilers past your page.</div>
+    ${err ? html`<div class="error">${err}</div>` : job?.status !== 'done' ? html`<div style="display:grid;justify-items:center;gap:10px;padding:30px 0" class="muted"><div class="spin"></div>${job?.stage || 'Reading…'}</div>`
+      : list.map(c => html`<div class="char"><div><b>${c.name}</b>${c.role && html`<span class="role">${c.role}</span>`}${c.fromEarlierBook && html` <span class="chip" style="height:20px;font-size:11px;padding:0 8px">Earlier book</span>`}</div>
+        ${c.aka && html`<div class="aka">Also: ${c.aka}</div>`}<p>${c.description}</p></div>`)}
   <//>`;
 }

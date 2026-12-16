@@ -103,13 +103,14 @@ export function PdfReader({ book }) {
   const closeTts = () => { R.current.speaker?.stop(); setTts({ on: false, playing: false }); session.playing(false); };
 
   const pct = num ? Math.round(((page - 1) / Math.max(1, num - 1)) * 100) : 0;
-  return html`<div class=${'reader' + (chrome ? ' chrome' : '')} data-rt=${theme}>
+  return html`<div class=${'reader' + (chrome ? ' chrome' : '') + (p.texture ? ' textured' : '')} data-rt=${theme}>
     <div class=${'pdf-stage' + (fit === 'width' ? ' fitw' : '')} ref=${stageRef} onClick=${tap}></div>
     ${!chrome && num > 0 && html`<div class="r-run bottom"><span>${page}${spread && page < num ? `–${page + 1}` : ''} of ${num}</span></div>`}
     ${status && html`<${Loading} book=${book} text=${status.text} error=${status.error} />`}
     <div class="r-bar top">
       <button class="icon-btn" onClick=${exitReader} aria-label="Back">${Icon.back()}</button>
       <button class="icon-btn" onClick=${() => setPanel('toc')} aria-label="Contents">${Icon.toc()}</button>
+      <button class="icon-btn" onClick=${() => setPanel('grid')} aria-label="All pages" title="All pages">${Icon.layers()}</button>
       <div class="r-title"><b>${book.title}</b><small>${chapterFor(page)?.label || book.authors}</small></div>
       <button class="icon-btn" onClick=${recap.open} title="Story so far">${Icon.sparkle()}</button>
       <button class=${'icon-btn' + (tts.on ? ' on' : '')} onClick=${() => { if (tts.on) closeTts(); else { setTts({ on: true, playing: false }); speakPage(page); } }} title="Read aloud">${Icon.speaker()}</button>
@@ -123,6 +124,25 @@ export function PdfReader({ book }) {
     ${panel === 'toc' && html`<${Panel} title="Contents" onClose=${() => setPanel(null)}><div class="toc">
       ${outline.length ? outline.map(o => html`<button class=${'item' + (o === chapterFor(page) ? ' cur' : '')} style=${{ paddingLeft: 10 + o.depth * 16 }} disabled=${!o.page} onClick=${() => { setPage(o.page); setPanel(null); }}>${o.label}${o.page ? html` <span class="faint">· ${o.page}</span>` : ''}</button>`)
         : html`<div class="muted">No outline in this PDF.</div>`}</div><//>`}
+    ${panel === 'grid' && html`<${Panel} title="All pages" onClose=${() => setPanel(null)}><div class="page-grid">${Array.from({ length: num }, (_, i) => html`<${PdfThumb} doc=${R.current.doc} n=${i + 1} cur=${i + 1 === page} onPick=${() => { setPage(i + 1); setPanel(null); }} />`)}</div><//>`}
     ${recap.ui}
   </div>`;
+}
+
+/** Lazily rendered page thumbnail for the PDF page grid. */
+function PdfThumb({ doc, n, cur, onPick }) {
+  const ref = useRef();
+  useEffect(() => {
+    let task, dead = false;
+    const io = new IntersectionObserver(async ([e]) => {
+      if (!e.isIntersecting) return; io.disconnect();
+      const pg = await doc.getPage(n); if (dead) return;
+      const vp = pg.getViewport({ scale: 1 }); const scale = (140 * (window.devicePixelRatio || 1)) / vp.width;
+      const v = pg.getViewport({ scale }); const c = ref.current; c.width = v.width; c.height = v.height;
+      task = pg.render({ canvasContext: c.getContext('2d'), viewport: v }); task.promise.catch(() => {});
+    }, { rootMargin: '200px' });
+    io.observe(ref.current);
+    return () => { dead = true; io.disconnect(); task?.cancel(); };
+  }, []);
+  return html`<button class=${cur ? 'cur' : ''} onClick=${onPick}><canvas ref=${ref}></canvas>${n}</button>`;
 }

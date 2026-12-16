@@ -29,6 +29,7 @@ export function decodeEntities(s) {
 
 export function authHeaders(source) {
   const h = { 'User-Agent': 'Folio/1.0 (+OPDS reader)', Accept: 'application/atom+xml, application/opds+json, application/xml;q=0.9, */*;q=0.8' };
+  if (source.type === 'audiobookshelf') { h.Authorization = `Bearer ${source.password || ''}`; h.Accept = 'application/json, */*'; return h; }
   if (source.username) h.Authorization = 'Basic ' + Buffer.from(`${source.username}:${source.password || ''}`).toString('base64');
   else if (source.password && source.type === 'komga') h['X-API-Key'] = source.password;
   return h;
@@ -45,8 +46,9 @@ export async function sourceFetch(source, url, opts = {}) {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), opts.timeout || 20000);
   try {
-    const res = await fetch(url, { headers: { ...authHeaders(source), ...(opts.headers || {}) }, signal: ctrl.signal, redirect: 'follow' });
-    if (!res.ok) throw Object.assign(new Error(`${res.status} ${res.statusText} from ${new URL(url).host}`), { status: res.status === 401 ? 401 : 502 });
+    const res = await fetch(url, { method: opts.method || 'GET', body: opts.body, headers: { ...authHeaders(source), ...(opts.headers || {}) }, signal: ctrl.signal, redirect: 'follow' });
+    if (opts.raw) return res;
+    if (!res.ok) throw Object.assign(new Error(res.status === 401 || res.status === 403 ? `${new URL(url).host} rejected the library's username, password or API key` : `${res.status} ${res.statusText} from ${new URL(url).host}`), { status: 502 });
     return res;
   } catch (e) {
     if (e.name === 'AbortError') throw Object.assign(new Error('The library took too long to respond'), { status: 504 });
@@ -56,13 +58,15 @@ export async function sourceFetch(source, url, opts = {}) {
 
 export const bookId = (sourceId, href) => crypto.createHash('sha1').update(`${sourceId}|${href}`).digest('hex').slice(0, 20);
 
-const FORMAT_PREF = ['epub', 'pdf', 'audio', 'cbz'];
+const FORMAT_PREF = ['epub', 'pdf', 'cbz', 'cbr', 'audio'];
 export function formatOf(type = '', href = '') {
   type = type.toLowerCase(); const h = href.toLowerCase().split('?')[0];
   if (type.includes('epub') || h.endsWith('.epub') || h.endsWith('/epub')) return 'epub';
   if (type.includes('pdf') || h.endsWith('.pdf') || h.endsWith('/pdf')) return 'pdf';
   if (type.startsWith('audio/') || /\.(mp3|m4b|m4a|aac|flac|ogg)$/.test(h)) return 'audio';
-  if (type.includes('cbz') || type.includes('comic') || /\.(cbz|cbr)$/.test(h)) return 'cbz';
+  if (type.includes('x-abs-audio')) return 'audio';
+  if (type.includes('cbr') || type.includes('comicbook-rar') || type.includes('rar') || /\.cbr$/.test(h)) return 'cbr';
+  if (type.includes('cbz') || type.includes('comicbook+zip') || type.includes('comic') || type === 'application/zip' || /\.(cbz|zip)$/.test(h)) return 'cbz';
   if (type.includes('mobi') || type.includes('kindle') || /\.(mobi|azw3?)$/.test(h)) return 'mobi';
   return '';
 }
@@ -140,6 +144,7 @@ export function parseFeed(body, base, contentType = '') {
 }
 
 export async function fetchFeed(source, url) {
+  if (source.type === 'audiobookshelf') return (await import('./abs.js')).absFeed(source, url);
   const res = await sourceFetch(source, url);
   const body = await res.text();
   return parseFeed(body, res.url || url, res.headers.get('content-type') || '');

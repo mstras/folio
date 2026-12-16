@@ -22,6 +22,9 @@ export const openEntry = (entry) => post('/api/books', { sourceId: entry.sourceI
 
 /** Small store for reader preferences shared across books. */
 const PREF_KEY = 'folio.prefs';
-const DEFAULT_PREFS = { theme: 'auto', font: 'literata', size: 108, lineHeight: 1.6, margin: 6, justify: true, flow: 'paginated', spread: 'auto', voice: '', rate: 1, keepAwake: true, appTheme: 'dark' };
+const DEFAULT_PREFS = { theme: 'auto', font: 'literata', size: 108, sizeLandscape: null, lineHeight: 1.6, margin: 6, justify: true, flow: 'paginated', spread: 'auto', voice: '', rate: 1, keepAwake: true, appTheme: 'dark',
+  texture: false, lineGuide: false, publisherStyles: false, pageAnim: 'slide', orientationLock: 'auto', presets: [], libraryView: 'grid', comicFit: 'page', comicDir: 'ltr' };
+export const isLandscape = () => window.innerWidth > window.innerHeight;
+export const sizeFor = (p) => (isLandscape() && p.sizeLandscape ? p.sizeLandscape : p.size);
 export function prefs() { try { return { ...DEFAULT_PREFS, ...JSON.parse(localStorage.getItem(PREF_KEY) || '{}') }; } catch { return { ...DEFAULT_PREFS }; } }
 export function setPrefs(patch) { const p = { ...prefs(), ...patch }; try { localStorage.setItem(PREF_KEY, JSON.stringify(p)); } catch {} window.dispatchEvent(new CustomEvent('folio:prefs', { detail: p })); return p; }

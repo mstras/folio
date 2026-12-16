@@ -81,6 +81,11 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 `);
 
+// Migrations for columns added after 0.1.0
+const cols = db.prepare('PRAGMA table_info(books)').all().map(c => c.name);
+if (!cols.includes('archived_at')) db.exec('ALTER TABLE books ADD COLUMN archived_at INTEGER DEFAULT 0');
+if (!cols.includes('abs_id')) db.exec("ALTER TABLE books ADD COLUMN abs_id TEXT DEFAULT ''");
+
 const DEFAULT_SETTINGS = {
   dailyGoalMinutes: 20,
   yearlyGoalBooks: 24,

@@ -7,7 +7,10 @@ import { config } from './config.js';
 import { db, getSettings, setSettings } from './db.js';
 import { fetchFeed, sourceFetch, bookId, bestAcquisition, discoverRecentUrl, resolveSearchTemplate, formatOf } from './opds.js';
 import { computeStats } from './stats.js';
-import { startRecap, getRecapJob } from './recap.js';
+import { startRecap, startCharacters, getRecapJob } from './recap.js';
+import { comicPages, comicPagePath, removeComicCache } from './comics.js';
+import { absSearch, absTracks, absGetProgress, absSetProgress, absStreamUrl } from './abs.js';
+import { define } from './define.js';
 import { aiConfigured } from './llm.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -110,6 +113,10 @@ app.get('/api/sources/:id/feed', wrap(async (req, res) => {
 let recentCache = null;
 async function recentFor(s, limit) {
   const info = await infoFor(s);
+  if (s.type === 'audiobookshelf') {
+    const feeds = await Promise.all(info.root.entries.filter(e => e.kind === 'nav').map(e => fetchFeed(s, e.href).catch(() => ({ entries: [] }))));
+    return decorate(s.id, feeds.flatMap(f => f.entries).sort((a, b) => Date.parse(b.updated || 0) - Date.parse(a.updated || 0)).slice(0, limit)).map((e, i) => ({ ...e, sourceName: s.name, rank: i }));
+  }
   if (!info.recentUrl) return [];
   let feed = await fetchFeed(s, info.recentUrl); let entries = feed.entries;
   while (entries.length < limit && feed.links.next) { feed = await fetchFeed(s, feed.links.next); entries = entries.concat(feed.entries); }
@@ -137,6 +144,7 @@ app.get('/api/search', wrap(async (req, res) => {
   const sources = req.query.source ? [getSource(req.query.source)] : db.prepare('SELECT * FROM sources ORDER BY sort, id').all();
   const results = await Promise.all(sources.map(async s => {
     try {
+      if (s.type === 'audiobookshelf') return { source: publicSource(s), entries: decorate(s.id, await absSearch(s, q)) };
       const info = await infoFor(s);
       if (!info.searchTemplate) return { source: publicSource(s), entries: [], error: 'Search not supported by this library' };
       const feed = await fetchFeed(s, info.searchTemplate.replace('{searchTerms}', encodeURIComponent(q)).replace(/\{[^}]+\?\}/g, ''));
@@ -170,7 +178,7 @@ function publicBook(b) {
   const recapOffer = settings.recapMode !== 'off' && !!aiConfigured(settings.ai) && ['epub', 'pdf'].includes(b.format)
     && (b.percent || 0) * 100 >= settings.recapMinPercent && hoursAway >= settings.recapMinBreakHours && !b.finished_at;
   return { id: b.id, sourceId: b.source_id, title: b.title, authors: b.authors, series: b.series, seriesIndex: b.series_index, summary: b.summary, format: b.format,
-    coverUrl: imgUrl(b.source_id, b.cover), downloaded: !!(b.file_path && fs.existsSync(b.file_path)), fileSize: b.file_size, addedAt: b.added_at, lastOpened: b.last_opened, finishedAt: b.finished_at,
+    coverUrl: imgUrl(b.source_id, b.cover), archived: !!b.archived_at, source: b.abs_id ? 'audiobookshelf' : 'opds', downloaded: !!(b.file_path && fs.existsSync(b.file_path)), fileSize: b.file_size, addedAt: b.added_at, lastOpened: b.last_opened, finishedAt: b.finished_at,
     progress: { locator: b.locator || '', percent: b.percent || 0, chapterIndex: b.chapter_index || 0, chapterTitle: b.chapter_title || '', chapterFraction: b.chapter_fraction || 0, updatedAt: b.progress_at || 0 },
     recapOffer, recapMode: settings.recapMode };
 }
@@ -179,26 +187,46 @@ app.post('/api/books', wrap(async (req, res) => {
   const { sourceId, entry } = req.body || {};
   const s = getSource(sourceId);
   const best = bestAcquisition(entry?.acquisitions || []);
-  if (!best) throw fail(422, 'No readable format (EPUB, PDF or audio) is offered for this book. Convert it in Calibre first.');
+  if (!best) throw fail(422, 'No readable format (EPUB, PDF, comic or audio) is offered for this book. Convert it in Calibre first.');
   const id = bookId(s.id, best.href);
   const authors = (entry.authors || []).join(', ');
   db.prepare(`INSERT INTO books(id, source_id, title, authors, series, series_index, summary, cover, acq_href, acq_type, format, meta, added_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(id) DO UPDATE SET title=excluded.title, authors=excluded.authors, summary=excluded.summary, cover=excluded.cover, series=excluded.series, series_index=excluded.series_index`)
     .run(id, s.id, entry.title || 'Untitled', authors, entry.series || '', entry.seriesIndex || '', entry.summary || '', entry.cover || entry.thumb || '', best.href, best.type, best.format, JSON.stringify({ categories: entry.categories || [], updated: entry.updated || '' }), Date.now());
+  if (entry.absId) db.prepare('UPDATE books SET abs_id=? WHERE id=?').run(String(entry.absId), id);
   res.json(publicBook(bookRow(id)));
 }));
 
 app.get('/api/books', wrap(async (req, res) => {
   const status = req.query.status || 'reading';
-  const where = status === 'finished' ? 'b.finished_at > 0' : status === 'all' ? 'b.last_opened > 0' : 'b.last_opened > 0 AND b.finished_at = 0';
+  const where = status === 'archived' ? 'b.archived_at > 0'
+    : status === 'finished' ? 'b.finished_at > 0 AND b.archived_at = 0'
+    : status === 'all' ? 'b.last_opened > 0 AND b.archived_at = 0'
+    : 'b.last_opened > 0 AND b.finished_at = 0 AND b.archived_at = 0';
   const rows = db.prepare(`SELECT b.*, p.locator, p.percent, p.chapter_index, p.chapter_title, p.chapter_fraction, p.updated_at AS progress_at FROM books b LEFT JOIN progress p ON p.book_id = b.id WHERE ${where} ORDER BY COALESCE(p.updated_at, b.last_opened) DESC LIMIT 100`).all();
   res.json(rows.map(publicBook));
 }));
-app.get('/api/books/:id', wrap(async (req, res) => { const b = bookRow(req.params.id); if (!b) throw fail(404, 'Book not found'); res.json(publicBook(b)); }));
+app.get('/api/books/:id', wrap(async (req, res) => {
+  let b = bookRow(req.params.id); if (!b) throw fail(404, 'Book not found');
+  if (b.abs_id) {
+    // Two-way sync: if Audiobookshelf has newer progress (e.g. from its own apps), adopt it.
+    const p = await absGetProgress(getSource(b.source_id), b.abs_id).catch(() => null);
+    if (p && p.lastUpdate > (b.progress_at || 0)) {
+      const audio = b.format === 'audio';
+      const locator = audio ? String(p.currentTime || 0) : (p.ebookLocation || b.locator || '');
+      const percent = audio ? (p.progress || 0) : (p.ebookProgress ?? b.percent ?? 0);
+      db.prepare(`INSERT INTO progress(book_id, locator, percent, updated_at) VALUES (?,?,?,?) ON CONFLICT(book_id) DO UPDATE SET locator=excluded.locator, percent=excluded.percent, updated_at=excluded.updated_at`).run(b.id, locator, percent, p.lastUpdate);
+      if (p.isFinished && !b.finished_at) db.prepare('UPDATE books SET finished_at=? WHERE id=?').run(p.finishedAt || Date.now(), b.id);
+      b = bookRow(b.id);
+    }
+  }
+  res.json(publicBook(b));
+}));
 
 const downloading = new Map();
 async function ensureFile(b) {
   if (b.file_path && fs.existsSync(b.file_path)) return b.file_path;
+  if (b.abs_id && b.format === 'audio') throw fail(400, 'Audiobookshelf audio is streamed by track, not downloaded');
   if (downloading.has(b.id)) return downloading.get(b.id);
   const p = (async () => {
     const s = getSource(b.source_id);
@@ -221,10 +249,11 @@ app.get('/api/books/:id/file', wrap(async (req, res) => {
   const file = await ensureFile(b);
   db.prepare('UPDATE books SET last_opened=? WHERE id=?').run(Date.now(), b.id);
   res.setHeader('Cache-Control', 'private, max-age=86400');
-  res.sendFile(file, { headers: { 'Content-Type': { '.epub': 'application/epub+zip', '.pdf': 'application/pdf', '.mp3': 'audio/mpeg', '.m4b': 'audio/mp4', '.m4a': 'audio/mp4' }[path.extname(file)] || 'application/octet-stream' } });
+  res.sendFile(file, { headers: { 'Content-Type': { '.epub': 'application/epub+zip', '.pdf': 'application/pdf', '.mp3': 'audio/mpeg', '.m4b': 'audio/mp4', '.m4a': 'audio/mp4', '.cbz': 'application/vnd.comicbook+zip', '.cbr': 'application/vnd.comicbook-rar' }[path.extname(file)] || 'application/octet-stream' } });
 }));
 app.delete('/api/books/:id/file', wrap(async (req, res) => {
   const b = bookRow(req.params.id); if (b?.file_path) fs.rmSync(b.file_path, { force: true });
+  removeComicCache(req.params.id);
   db.prepare("UPDATE books SET file_path='' WHERE id=?").run(req.params.id); res.json({ ok: true });
 }));
 app.delete('/api/books/:id', wrap(async (req, res) => {
@@ -241,12 +270,64 @@ app.put('/api/books/:id/progress', wrap(async (req, res) => {
     .run(b.id, String(p.locator || ''), percent, Number(p.chapterIndex) || 0, String(p.chapterTitle || ''), Number(p.chapterFraction) || 0, Date.now());
   db.prepare('UPDATE books SET last_opened=? WHERE id=?').run(Date.now(), b.id);
   if (percent >= 0.995 && !b.finished_at) db.prepare('UPDATE books SET finished_at=? WHERE id=?').run(Date.now(), b.id);
+  if (b.abs_id) {
+    const s = getSource(b.source_id);
+    const body = b.format === 'audio'
+      ? { currentTime: Number(p.locator) || 0, duration: Number(p.duration) || 0, progress: percent, isFinished: percent >= 0.995 }
+      : { ebookLocation: String(p.locator || ''), ebookProgress: percent, isFinished: percent >= 0.995 };
+    absSetProgress(s, b.abs_id, body).catch(e => console.warn('ABS progress sync failed:', e.message));
+  }
   res.json({ ok: true });
 }));
 app.post('/api/books/:id/finished', wrap(async (req, res) => {
   db.prepare('UPDATE books SET finished_at=? WHERE id=?').run(req.body?.finished === false ? 0 : Date.now(), req.params.id);
   res.json(publicBook(bookRow(req.params.id)));
 }));
+
+// ---------- Archive ----------
+app.post('/api/books/:id/archive', wrap(async (req, res) => {
+  const b = bookRow(req.params.id); if (!b) throw fail(404, 'Book not found');
+  db.prepare('UPDATE books SET archived_at=? WHERE id=?').run(req.body?.archived === false ? 0 : Date.now(), b.id);
+  res.json(publicBook(bookRow(b.id)));
+}));
+
+// ---------- Comics ----------
+app.get('/api/books/:id/pages', wrap(async (req, res) => {
+  const b = bookRow(req.params.id); if (!b) throw fail(404, 'Book not found');
+  if (!['cbz', 'cbr'].includes(b.format)) throw fail(422, 'Not a comic');
+  await ensureFile(b);
+  const pages = await comicPages(bookRow(b.id));
+  db.prepare('UPDATE books SET last_opened=? WHERE id=?').run(Date.now(), b.id);
+  res.json({ count: pages.length, pages: pages.map(p => ({ index: p.index, name: p.name, url: `/api/books/${b.id}/pages/${p.file}` })) });
+}));
+app.get('/api/books/:id/pages/:file', wrap(async (req, res) => {
+  const file = comicPagePath(req.params.id, req.params.file);
+  if (!fs.existsSync(file)) throw fail(404, 'Page not found');
+  res.sendFile(file, { maxAge: '30d', immutable: true });
+}));
+
+// ---------- Audio tracks (single file, or Audiobookshelf multi-track) ----------
+app.get('/api/books/:id/tracks', wrap(async (req, res) => {
+  const b = bookRow(req.params.id); if (!b) throw fail(404, 'Book not found');
+  if (b.format !== 'audio') throw fail(422, 'Not an audiobook');
+  if (!b.abs_id) return res.json({ tracks: [{ index: 0, duration: 0, startOffset: 0, url: `/api/books/${b.id}/file` }] });
+  const tracks = await absTracks(getSource(b.source_id), b.abs_id);
+  res.json({ tracks: tracks.map(t => ({ index: t.index, duration: t.duration, startOffset: t.startOffset, mimeType: t.mimeType, url: `/api/books/${b.id}/tracks/${t.index}` })) });
+}));
+app.get('/api/books/:id/tracks/:n', wrap(async (req, res) => {
+  const b = bookRow(req.params.id); if (!b?.abs_id) throw fail(404, 'Track not found');
+  const s = getSource(b.source_id);
+  const t = (await absTracks(s, b.abs_id))[Number(req.params.n)]; if (!t) throw fail(404, 'Track not found');
+  const upstream = await sourceFetch(s, absStreamUrl(s, t.contentUrl), { raw: true, timeout: 3600000, headers: req.headers.range ? { Range: req.headers.range } : {} });
+  res.status(upstream.status);
+  for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges']) { const v = upstream.headers.get(h); if (v) res.setHeader(h, v); }
+  if (!upstream.body) return res.end();
+  const { Readable } = await import('node:stream');
+  Readable.fromWeb(upstream.body).on('error', () => res.destroy()).pipe(res);
+}));
+
+// ---------- Dictionary ----------
+app.get('/api/define', wrap(async (req, res) => res.json(await define(req.query.word, { lang: String(req.query.lang || 'en').slice(0, 5), context: String(req.query.context || '') }))));
 
 // ---------- Annotations ----------
 app.get('/api/books/:id/annotations', wrap(async (req, res) => res.json(db.prepare('SELECT * FROM annotations WHERE book_id=? ORDER BY created_at').all(req.params.id))));
@@ -286,6 +367,15 @@ app.post('/api/books/:id/recap', wrap(async (req, res) => {
   const fresh = bookRow(b.id);
   const pos = req.body?.chapterIndex != null ? req.body : { chapterIndex: fresh.chapter_index, chapterFraction: fresh.chapter_fraction };
   res.json({ jobId: startRecap(fresh, pos) });
+}));
+app.post('/api/books/:id/characters', wrap(async (req, res) => {
+  const b = bookRow(req.params.id); if (!b) throw fail(404, 'Book not found');
+  if (!['epub', 'pdf'].includes(b.format)) throw fail(422, 'Character lists are available for EPUB and PDF books');
+  if (!aiConfigured()) throw fail(412, 'No AI provider configured. Add one in Settings → Story so far.');
+  await ensureFile(b);
+  const fresh = bookRow(b.id);
+  const pos = req.body?.chapterIndex != null ? req.body : { chapterIndex: fresh.chapter_index, chapterFraction: fresh.chapter_fraction };
+  res.json({ jobId: startCharacters(fresh, pos) });
 }));
 app.get('/api/recap/:job', wrap(async (req, res) => { const j = getRecapJob(req.params.job); if (!j) throw fail(404, 'Recap job expired'); res.json(j); }));
 

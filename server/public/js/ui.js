@@ -86,7 +86,7 @@ export function Sheet({ onClose, children, width }) {
 // ---------- Book detail (from an OPDS entry) ----------
 export function BookDetail({ entry, onClose }) {
   const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
-  const readable = ['epub', 'pdf', 'audio'].includes(entry.format);
+  const readable = ['epub', 'pdf', 'audio', 'cbz', 'cbr'].includes(entry.format);
   const start = async () => {
     setBusy(true); setErr('');
     try { const book = await openEntry(entry); onClose(); navigate(`/read/${book.id}`); }
@@ -133,4 +133,36 @@ export function timeAgo(t) {
   const s = (Date.now() - t) / 1000;
   if (s < 90) return 'just now'; if (s < 3600) return `${Math.round(s / 60)} min ago`; if (s < 86400) return `${Math.round(s / 3600)} h ago`;
   if (s < 86400 * 7) return `${Math.round(s / 86400)} d ago`; return new Date(t).toLocaleDateString();
+}
+
+// ---------- Bookshelf view ----------
+const spineColorCache = new Map();
+function useCoverColor(src) {
+  const [c, setC] = useState(spineColorCache.get(src) || null);
+  useEffect(() => {
+    if (!src || spineColorCache.has(src)) return;
+    const im = new Image(); im.decoding = 'async';
+    im.onload = () => { try { const cv = document.createElement('canvas'); cv.width = cv.height = 6; const x = cv.getContext('2d'); x.drawImage(im, 0, 0, 6, 6);
+      const d = x.getImageData(0, 0, 6, 6).data; let r = 0, g = 0, b = 0; for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; }
+      const n = d.length / 4, k = 0.82; const col = `rgb(${r / n * k | 0}, ${g / n * k | 0}, ${b / n * k | 0})`; spineColorCache.set(src, col); setC(col); } catch {} };
+    im.src = src;
+  }, [src]);
+  return c;
+}
+function Spine({ entry, onOpen, leaning }) {
+  const h = hashStr(entry.title || '');
+  const [pa, pb] = PALETTES[h % PALETTES.length];
+  const color = useCoverColor(entry.thumbUrl || entry.coverUrl) || pa;
+  const height = 196 + (h % 5) * 11; const width = Math.max(34, Math.min(60, 26 + (entry.title || '').length * 1.1));
+  return html`<div class="spine-slot"><button class=${'spine' + (leaning ? ' leaning' : '')} style=${{ height, width, backgroundColor: color }} onClick=${() => onOpen(entry)} title=${`${entry.title}${entry.authors?.length ? ' — ' + entry.authors.join(', ') : ''}`}>
+    <span class="band"></span><span class="st">${entry.title}</span><span class="sa">${(entry.authors || [])[0] || ''}</span>
+    ${entry.percent > 0 && !entry.finished && html`<span class="prog" style=${{ width: `${Math.round(entry.percent * 100)}%` }}></span>`}
+  </button></div>`;
+}
+/** Books as spines on shelves. The newest arrivals lean in, like the Folio mark. */
+export function ShelfView({ entries, onOpen, leanNew = true }) {
+  return html`<div class="bookshelf">${entries.filter(e => e.kind === 'book').map(e => html`<${Spine} key=${(e.sourceId || '') + e.id} entry=${e} onOpen=${onOpen} leaning=${leanNew && isNew(e)} />`)}</div>`;
+}
+export function ViewToggle({ value, onChange }) {
+  return html`<div class="seg view-toggle" role="group" aria-label="Library view">${[['grid', 'Covers'], ['shelf', 'Shelf']].map(([v, l]) => html`<button class=${value === v ? 'on' : ''} aria-pressed=${value === v} onClick=${() => onChange(v)}>${l}</button>`)}</div>`;
 }

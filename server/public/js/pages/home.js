@@ -114,7 +114,7 @@ export function Home() {
         : html`<div class="libs">${sources.map(s => html`<${LibraryCard} key=${s.id} source=${s} covers=${coversBySource(s.id)} />`)}</div>`}
     </section>
     ${others.length > 0 && html`<section class="section">
-      <div class="section-head"><div><h2>Keep reading</h2><div class="sub">Pick up where you left off</div></div></div>
+      <div class="section-head"><div><h2>Keep reading</h2><div class="sub">Pick up where you left off</div></div><${Link} to="/books" class="btn sm">Manage<//></div>
       <${Shelf}>${others.map(b => html`<${BookTile} key=${b.id} entry=${{ ...b, authors: [b.authors], coverUrl: b.coverUrl, thumbUrl: b.coverUrl, percent: b.progress.percent, format: b.format }} onOpen=${() => navigate(`/read/${b.id}`)} />`)}<//>
     </section>`}
 

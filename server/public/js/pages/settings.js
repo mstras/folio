@@ -9,6 +9,7 @@ const TYPES = [
   { v: 'calibre', label: 'Calibre Content Server', hint: 'http://host:8080/opds' },
   { v: 'komga', label: 'Komga', hint: 'https://komga.example.com/opds/v1.2/catalog — username & password (or API key as password)' },
   { v: 'kavita', label: 'Kavita', hint: 'Copy the OPDS URL from Kavita → Settings → Account (it includes your API key). No password needed.' },
+  { v: 'audiobookshelf', label: 'Audiobookshelf', hint: 'Your server address, e.g. https://abs.example.com. Use an API token from Audiobookshelf → Settings → Users → your user.' },
   { v: 'generic', label: 'Other OPDS', hint: 'Any OPDS 1.x or 2.0 catalog' },
 ];
 const blank = { name: '', type: 'calibre-web', url: '', username: '', password: '', recentUrl: '', color: '' };
@@ -29,9 +30,10 @@ function SourceForm({ initial, onDone }) {
       <label class="field"><span>Name</span><input class="input" value=${f.name} onInput=${set('name')} placeholder="Home library" /></label>
       <label class="field"><span>Server type</span><select class="input" value=${f.type} onChange=${set('type')}>${TYPES.map(t => html`<option value=${t.v}>${t.label}</option>`)}</select></label>
     </div>
-    <label class="field" style="margin-top:14px"><span>OPDS URL</span><input class="input" value=${f.url} onInput=${set('url')} placeholder="https://…" autocomplete="off" /></label>
+    <label class="field" style="margin-top:14px"><span>${f.type === 'audiobookshelf' ? 'Server URL' : 'OPDS URL'}</span><input class="input" value=${f.url} onInput=${set('url')} placeholder="https://…" autocomplete="off" /></label>
     <div class="faint" style="font-size:12.5px;margin-top:6px">${hint}</div>
-    ${f.type !== 'kavita' && html`<div class="form-grid">
+    ${f.type === 'audiobookshelf' && html`<label class="field" style="margin-top:14px"><span>API token</span><input class="input" type="password" value=${f.password} onInput=${set('password')} autocomplete="new-password" /></label>`}
+    ${f.type !== 'kavita' && f.type !== 'audiobookshelf' && html`<div class="form-grid">
       <label class="field"><span>Username</span><input class="input" value=${f.username} onInput=${set('username')} autocomplete="off" /></label>
       <label class="field"><span>${f.type === 'komga' ? 'Password or API key' : 'Password'}</span><input class="input" type="password" value=${f.password} onInput=${set('password')} autocomplete="new-password" /></label>
     </div>`}

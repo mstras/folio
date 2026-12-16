@@ -6,6 +6,7 @@ import { useSources } from './store.js';
 import { Home } from './pages/home.js';
 import { Library, RecentPage, SearchPage } from './pages/library.js';
 import { Stats } from './pages/stats.js';
+import { BooksPage } from './pages/books.js';
 import { Settings } from './pages/settings.js';
 import { Reader } from './reader/reader.js';
 
@@ -22,6 +23,7 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyAppTh
 const NAV = [
   { to: '/', label: 'Home', icon: Icon.home, match: p => p === '/' },
   { to: '/library', label: 'Library', icon: Icon.library, match: p => p.startsWith('/library') || p.startsWith('/recent') || p.startsWith('/search') },
+  { to: '/books', label: 'My books', icon: Icon.bookmark, match: p => p.startsWith('/books') },
   { to: '/stats', label: 'Stats', icon: Icon.stats, match: p => p.startsWith('/stats') },
   { to: '/settings', label: 'Settings', icon: Icon.settings, match: p => p.startsWith('/settings') },
 ];
@@ -69,6 +71,7 @@ function App() {
   else if (path.startsWith('/library')) page = html`<${Library} />`;
   else if (path.startsWith('/recent')) page = html`<${RecentPage} />`;
   else if (path.startsWith('/search')) page = html`<${SearchPage} q=${query.get('q') || ''} />`;
+  else if (path.startsWith('/books')) page = html`<${BooksPage} />`;
   else if (path.startsWith('/stats')) page = html`<${Stats} />`;
   else if (path.startsWith('/settings')) page = html`<${Settings} />`;
   else page = html`<div class="empty">Page not found. <${Link} to="/">Go home<//></div>`;

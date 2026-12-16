@@ -1,7 +1,7 @@
 import { html, useState, useEffect, useRef } from '/vendor/preact-htm.mjs';
-import { get } from '../api.js';
+import { get, prefs, setPrefs } from '../api.js';
 import { Icon } from '../icons.js';
-import { BookTile, BookDetail, Shelf, Link, navigate } from '../ui.js';
+import { BookTile, BookDetail, Shelf, Link, navigate, ShelfView, ViewToggle } from '../ui.js';
 import { useSources } from '../store.js';
 
 const NAV_ICONS = [[/author/i, Icon.user], [/series/i, Icon.layers], [/(tag|genre|categor|subject|shelf|shelves|collection|librar)/i, Icon.tag], [/(new|recent|latest)/i, Icon.clock], [/(rated|popular|best|hot)/i, Icon.star], [/(read|deck|progress)/i, Icon.bookmark]];
@@ -21,19 +21,25 @@ function useInfinite(next, load) {
   return ref;
 }
 
-function Entries({ entries, sourceId, onBook, onNav }) {
+function useLibraryView() {
+  const [v, setV] = useState(prefs().libraryView || 'grid');
+  return [v, (x) => { setPrefs({ libraryView: x }); setV(x); }];
+}
+
+function Entries({ entries, sourceId, onBook, onNav, view = 'grid' }) {
   const navs = entries.filter(e => e.kind === 'nav'); const books = entries.filter(e => e.kind === 'book');
   return html`
     ${navs.length > 0 && html`<div class="nav-tiles">${navs.map(e => html`<button class="nav-tile fade-in" key=${e.href} onClick=${() => onNav(e)}>
       <span class="ic">${e.thumbUrl ? html`<img src=${e.thumbUrl} alt="" loading="lazy" onError=${ev => ev.target.remove()} />` : navIcon(e.title)}</span>
       <span style="min-width:0"><div class="t">${e.title}</div>${e.summary && html`<div class="s">${e.summary}</div>`}</span></button>`)}</div>`}
-    ${books.length > 0 && html`<div class="grid">${books.map(e => html`<${BookTile} key=${e.id} entry=${e} onOpen=${onBook} />`)}</div>`}`;
+    ${books.length > 0 && (view === 'shelf' ? html`<${ShelfView} entries=${books} onOpen=${onBook} />` : html`<div class="grid">${books.map(e => html`<${BookTile} key=${e.id} entry=${e} onOpen=${onBook} />`)}</div>`)}`;
 }
 
 export function Library({ sourceId, url }) {
   const sources = useSources();
   const [feed, setFeed] = useState(null); const [err, setErr] = useState(''); const [more, setMore] = useState(false);
   const [detail, setDetail] = useState(null); const [q, setQ] = useState('');
+  const [view, setView] = useLibraryView();
 
   useEffect(() => { if (!sourceId && sources?.length) navigate(`/library/${sources[0].id}`, { replace: true }); }, [sources, sourceId]);
   useEffect(() => {
@@ -71,6 +77,7 @@ export function Library({ sourceId, url }) {
       <button onClick=${() => navigate(`/library/${sourceId}`)} class=${!url ? 'cur' : ''}>Home</button>
       ${trail.map((t, i) => html`<span class="faint">/</span><button class=${i === trail.length - 1 ? 'cur' : ''} onClick=${() => navigate(`/library/${sourceId}?url=${encodeURIComponent(t.url)}`)}>${t.title}</button>`)}
       <span class="grow"></span>
+      ${feed?.entries?.some(e => e.kind === 'book') && html`<${ViewToggle} value=${view} onChange=${setView} />`}
       <button class="icon-btn" title="Refresh" onClick=${() => { setFeed(null); get(`/api/sources/${sourceId}/feed?refresh=1${url ? `&url=${encodeURIComponent(url)}` : ''}`).then(setFeed).catch(e => setErr(e.message)); }}>${Icon.refresh()}</button>
     </div>
     ${err && html`<div class="error">${err}</div>`}
@@ -80,7 +87,7 @@ export function Library({ sourceId, url }) {
         <div class="section-head"><h2>${g.title}</h2>${g.href && html`<button class="btn sm" onClick=${() => openNav({ href: g.href })}>See all</button>`}</div>
         <${Shelf}>${g.entries.filter(e => e.kind === 'book').map(e => html`<${BookTile} entry=${e} onOpen=${setDetail} />`)}<//>
       </section>`)}
-      <${Entries} entries=${feed.entries} sourceId=${sourceId} onBook=${setDetail} onNav=${openNav} />
+      <${Entries} entries=${feed.entries} sourceId=${sourceId} onBook=${setDetail} onNav=${openNav} view=${view} />
       ${!feed.entries.length && !feed.groups?.length && html`<div class="empty">This shelf is empty.</div>`}
       <div ref=${sentinel} style="display:grid;place-items:center;padding:30px">${more && html`<div class="spin"></div>`}</div>`}
     ${detail && html`<${BookDetail} entry=${{ ...detail, sourceName: source?.name }} onClose=${() => setDetail(null)} />`}
@@ -89,16 +96,18 @@ export function Library({ sourceId, url }) {
 
 export function RecentPage() {
   const [data, setData] = useState(null); const [detail, setDetail] = useState(null); const [filter, setFilter] = useState(0);
+  const [view, setView] = useLibraryView();
   const sources = useSources();
   const load = (refresh) => get(`/api/recent?limit=100${refresh ? '&refresh=1' : ''}`).then(setData).catch(e => setData({ items: [], errors: [{ error: e.message }] }));
   useEffect(() => { load(); }, []);
   const items = (data?.items || []).filter(e => !filter || e.sourceId === filter);
   return html`<div>
-    <div class="lib-head"><h1 class="page-title grow">Recently added</h1><button class="btn sm" onClick=${() => { setData(null); load(true); }}>${Icon.refresh()} Refresh</button></div>
+    <div class="lib-head"><h1 class="page-title grow">Recently added</h1><${ViewToggle} value=${view} onChange=${setView} /><button class="btn sm" onClick=${() => { setData(null); load(true); }}>${Icon.refresh()} Refresh</button></div>
     ${sources?.length > 1 && html`<div class="tabs"><button class=${'chip' + (!filter ? ' on' : '')} onClick=${() => setFilter(0)}>All</button>${sources.map(s => html`<button class=${'chip' + (filter === s.id ? ' on' : '')} onClick=${() => setFilter(s.id)}>${s.name}</button>`)}</div>`}
     ${data?.errors?.map(e => html`<div class="error" style="margin:10px 0">${e.source ? e.source + ': ' : ''}${e.error}</div>`)}
     <div style="height:18px"></div>
     ${!data ? html`<div class="grid">${Array.from({ length: 18 }, () => html`<div class="cover skeleton"></div>`)}</div>`
+      : view === 'shelf' ? html`<${ShelfView} entries=${items} onOpen=${setDetail} />`
       : html`<div class="grid">${items.map(e => html`<${BookTile} key=${e.sourceId + e.id} entry=${e} showNew onOpen=${x => (x.kind === 'nav' ? navigate(`/library/${x.sourceId}?url=${encodeURIComponent(x.href)}`) : setDetail(x))} />`)}</div>`}
     ${detail && html`<${BookDetail} entry=${detail} onClose=${() => setDetail(null)} />`}
   </div>`;

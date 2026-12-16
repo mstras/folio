@@ -3,7 +3,7 @@
   "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Folio \u2014 self-hosted OPDS reading app",
+  "description": "Folio — self-hosted OPDS reading app",
   "main": "src/index.js",
   "scripts": {
     "start": "node src/index.js",
@@ -26,6 +26,7 @@
     "fast-xml-parser": "^5.12.1",
     "htm": "^3.1.1",
     "jszip": "^3.10.2",
+    "node-unrar-js": "^2.0.2",
     "pdfjs-dist": "^4.10.38",
     "preact": "^11.3.0"
   }
