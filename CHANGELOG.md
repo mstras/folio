@@ -2,7 +2,7 @@
 
 All notable changes to Folio are documented here. Versions follow [Semantic Versioning](https://semver.org/); while Folio is pre-1.0, minor versions may include breaking changes.
 
-## [Unreleased]
+## [0.2.0] — 2026-12-16
 
 ### Changed
 - New Folio logo and design language: book spines on a shelf, with the newest one leaning in, in solid amber shades tuned for dark and light mode.
