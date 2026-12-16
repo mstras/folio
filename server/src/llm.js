@@ -13,7 +13,7 @@ export async function complete(system, user, { maxTokens = 1200 } = {}) {
     if (ai.provider === 'gemini') {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(ai.geminiModel)}:generateContent`;
       const r = await fetch(url, { method: 'POST', signal: ctrl.signal, headers: { 'Content-Type': 'application/json', 'x-goog-api-key': ai.geminiKey },
-        body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: user }] }], generationConfig: { temperature: 0.4, maxOutputTokens: maxTokens * 4 } }) });
+        body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: user }] }], generationConfig: { temperature: 0.4, maxOutputTokens: maxTokens * 4, ...(/2\.5-flash/.test(ai.geminiModel) ? { thinkingConfig: { thinkingBudget: 0 } } : {}) } }) });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error?.message || `Gemini error ${r.status}`);
       return (j.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('').trim();
