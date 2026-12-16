@@ -42,6 +42,7 @@ private struct PDFReaderContent: View {
     @State private var outline: [OutlineItem] = []
     @State private var showTOC = false
     @State private var showAppearance = false
+    @State private var showGrid = false
     @State private var showRecap = false
     @State private var recapPrompt = false
     @State private var speaking = false
@@ -55,6 +56,7 @@ private struct PDFReaderContent: View {
     var body: some View {
         ZStack {
             theme.bg.ignoresSafeArea()
+            if prefs.texture { PaperTexture() }
             Group {
                 if theme.dark && invert { PDFKitView(holder: holder, bg: .white, onTap: { chrome.toggle() }).colorInvert().hueRotation(.degrees(180)) }
                 else { PDFKitView(holder: holder, bg: UIColor(theme.bg), onTap: { chrome.toggle() }) }
@@ -65,6 +67,7 @@ private struct PDFReaderContent: View {
                     HStack(spacing: 4) {
                         btn("chevron.left") { dismiss() }
                         btn("list.bullet") { showTOC = true }
+                        btn("square.grid.3x3") { showGrid = true }
                         Spacer()
                         VStack(spacing: 0) { Text(book.title).font(Theme.display(15)).lineLimit(1); Text(chapter ?? book.authors).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
                         Spacer()
@@ -97,10 +100,26 @@ private struct PDFReaderContent: View {
                     .navigationTitle("Contents").navigationBarTitleDisplayMode(.inline)
             }
         }
+        .sheet(isPresented: $showGrid) {
+            NavigationStack {
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 12)], spacing: 14) {
+                        ForEach(1...max(count, 1), id: \.self) { n in
+                            Button { go(n); showGrid = false } label: {
+                                VStack(spacing: 4) {
+                                    PDFThumb(doc: holder.doc, index: n - 1).frame(height: 140).overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(n == page ? Theme.accent : .clear, lineWidth: 2))
+                                    Text("\(n)").font(.caption2).foregroundStyle(.secondary)
+                                }
+                            }.buttonStyle(.plain)
+                        }
+                    }.padding(16)
+                }.navigationTitle("All pages").navigationBarTitleDisplayMode(.inline)
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .PDFViewPageChanged, object: holder.view)) { _ in pageChanged() }
         .onChange(of: prefs) { _, p in p.save(); speech.rate = p.rate; speech.voice = p.voice; UIApplication.shared.isIdleTimerDisabled = p.keepAwake }
         .onAppear(perform: setup)
-        .onDisappear { session?.stop(); speech.pause(); UIApplication.shared.isIdleTimerDisabled = false }
+        .onDisappear { session?.stop(); speech.pause(); UIApplication.shared.isIdleTimerDisabled = false; LiveActivityManager.shared.end() }
     }
 
     private func btn(_ n: String, _ a: @escaping () -> Void) -> some View { Button(action: a) { Image(systemName: n).font(.system(size: 18)).frame(width: 40, height: 40) } }
@@ -120,6 +139,7 @@ private struct PDFReaderContent: View {
         speech.onSentence = { _ in session?.activity() }
         speech.onFinished = { if page < count { go(page + 1); DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { speakPage() } } else { stopSpeech() } }
         UIApplication.shared.isIdleTimerDisabled = prefs.keepAwake
+        LiveActivityManager.shared.start(book: book, percent: book.progress.percent, detail: "Page \(start) of \(doc.pageCount)", minutesToday: app.stats?.today.minutes ?? 0, goal: app.stats?.today.goal ?? 20)
         if forceRecap { showRecap = true } else if book.recapOffer { if book.recapMode == "auto" { showRecap = true } else { recapPrompt = true } }
     }
 
@@ -132,6 +152,7 @@ private struct PDFReaderContent: View {
         page = p
         let percent = count > 1 ? Double(p - 1) / Double(count - 1) : 1
         session?.progress(percent)
+        LiveActivityManager.shared.update(percent: percent, detail: chapter ?? "Page \(p) of \(count)")
         saveTask?.cancel()
         saveTask = Task { [api = app.api, chapter] in
             try? await Task.sleep(for: .seconds(1))
@@ -149,4 +170,14 @@ private struct PDFReaderContent: View {
         speech.load(sentences); speech.play(); session?.playing = true
     }
     private func stopSpeech() { speech.pause(); speaking = false; session?.playing = false }
+}
+
+private struct PDFThumb: View {
+    let doc: PDFDocument?; let index: Int
+    @State private var img: UIImage?
+    var body: some View {
+        Group { if let img { Image(uiImage: img).resizable().aspectRatio(contentMode: .fit) } else { Color.secondary.opacity(0.15) } }
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .task { if img == nil, let page = doc?.page(at: index) { img = page.thumbnail(of: CGSize(width: 200, height: 280), for: .cropBox) } }
+    }
 }

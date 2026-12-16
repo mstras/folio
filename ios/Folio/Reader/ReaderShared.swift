@@ -3,9 +3,31 @@ import AVFoundation
 
 // MARK: - Preferences
 
+struct ReaderPreset: Codable, Equatable, Identifiable {
+    var name: String; var theme: String; var font: String; var size: Int; var sizeLandscape: Int?; var lineHeight: Double; var margin: Int; var justify: Bool; var texture: Bool; var publisherStyles: Bool
+    var id: String { name }
+}
+
 struct ReaderPrefs: Codable, Equatable {
-    var theme = "auto"; var font = "newyork"; var size = 108; var lineHeight = 1.6; var margin = 5
+    var theme = "auto"; var font = "newyork"; var size = 108; var sizeLandscape: Int? = nil; var lineHeight = 1.6; var margin = 5
     var justify = true; var flow = "paginated"; var spread = "auto"; var rate: Float = 0.5; var voice = ""; var keepAwake = true
+    var texture = false; var lineGuide = false; var publisherStyles = false; var pageAnim = "curl"; var orientationLock = "auto"
+    var presets: [ReaderPreset] = []
+    var comicFit = "page"; var comicRTL = false
+
+    init() {}
+    // Decode field by field so preferences saved by older versions keep working when new options are added.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self); var p = ReaderPrefs()
+        func v<T: Decodable>(_ k: CodingKeys, _ def: T) -> T { (try? c.decodeIfPresent(T.self, forKey: k)) ?? def }
+        p.theme = v(.theme, p.theme); p.font = v(.font, p.font); p.size = v(.size, p.size); p.sizeLandscape = try? c.decodeIfPresent(Int.self, forKey: .sizeLandscape)
+        p.lineHeight = v(.lineHeight, p.lineHeight); p.margin = v(.margin, p.margin); p.justify = v(.justify, p.justify); p.flow = v(.flow, p.flow)
+        p.spread = v(.spread, p.spread); p.rate = v(.rate, p.rate); p.voice = v(.voice, p.voice); p.keepAwake = v(.keepAwake, p.keepAwake)
+        p.texture = v(.texture, p.texture); p.lineGuide = v(.lineGuide, p.lineGuide); p.publisherStyles = v(.publisherStyles, p.publisherStyles)
+        p.pageAnim = v(.pageAnim, p.pageAnim); p.orientationLock = v(.orientationLock, p.orientationLock); p.presets = v(.presets, p.presets)
+        p.comicFit = v(.comicFit, p.comicFit); p.comicRTL = v(.comicRTL, p.comicRTL)
+        self = p
+    }
 
     static func load() -> ReaderPrefs { (UserDefaults.standard.data(forKey: "readerPrefs")).flatMap { try? JSONDecoder().decode(ReaderPrefs.self, from: $0) } ?? ReaderPrefs() }
     func save() { if let d = try? JSONEncoder().encode(self) { UserDefaults.standard.set(d, forKey: "readerPrefs") } }
@@ -15,6 +37,42 @@ struct ReaderPrefs: Codable, Equatable {
         guard theme == "auto" else { return theme }
         let h = Calendar.current.component(.hour, from: .now)
         return scheme == .dark || h >= 20 || h < 7 ? "night" : "paper"
+    }
+    mutating func apply(_ p: ReaderPreset) { theme = p.theme; font = p.font; size = p.size; sizeLandscape = p.sizeLandscape; lineHeight = p.lineHeight; margin = p.margin; justify = p.justify; texture = p.texture; publisherStyles = p.publisherStyles }
+    func preset(named n: String) -> ReaderPreset { .init(name: n, theme: theme, font: font, size: size, sizeLandscape: sizeLandscape, lineHeight: lineHeight, margin: margin, justify: justify, texture: texture, publisherStyles: publisherStyles) }
+}
+
+/// Paper grain over the page colour.
+struct PaperTexture: View {
+    var body: some View {
+        if let img = UIImage(named: "paper-grain") { Image(uiImage: img).resizable(resizingMode: .tile).allowsHitTesting(false).ignoresSafeArea() }
+    }
+}
+
+/// A reading band that dims the lines above and below.
+struct LineGuide: View {
+    let bg: Color; let accent: Color
+    var body: some View {
+        GeometryReader { g in
+            let y = g.size.height * 0.38, h: CGFloat = 46
+            VStack(spacing: 0) {
+                bg.opacity(0.55).frame(height: max(0, y - h / 2))
+                Rectangle().fill(.clear).frame(height: h).overlay(alignment: .top) { accent.opacity(0.45).frame(height: 1) }.overlay(alignment: .bottom) { accent.opacity(0.45).frame(height: 1) }
+                bg.opacity(0.55)
+            }
+        }.allowsHitTesting(false)
+    }
+}
+
+/// Locks the interface orientation while the reader is open (Settings → reader → Orientation).
+enum OrientationLock {
+    @MainActor static var mask: UIInterfaceOrientationMask = .all
+    @MainActor static func set(_ mode: String) {
+        mask = mode == "portrait" ? .portrait : mode == "landscape" ? .landscape : .all
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
+            scene.windows.first?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+        }
     }
 }
 
@@ -215,6 +273,7 @@ struct ReaderContainer: View {
         case "epub": EPUBReaderView(book: book, forceRecap: forceRecap)
         case "pdf": PDFReaderView(book: book, forceRecap: forceRecap)
         case "audio": AudioPlayerView(book: book)
+        case "cbz", "cbr": ComicReaderView(book: book)
         default: UnsupportedView(book: book)
         }
     }
@@ -251,4 +310,92 @@ struct DownloadGate<Content: View>: View {
             }
         }
     }
+}
+
+// MARK: - Characters
+
+struct CharactersSheet: View {
+    let book: Book; let api: APIClient?; let chapterIndex: Int?; let chapterFraction: Double?
+    @Environment(\.dismiss) private var dismiss
+    @State private var job: RecapJob?
+    @State private var error: String?
+    private var list: [BookCharacter] { (job?.result?.data(using: .utf8)).flatMap { try? JSONDecoder().decode([BookCharacter].self, from: $0) } ?? [] }
+    var body: some View {
+        NavigationStack {
+            List {
+                Section { Text("Everyone you've met so far\(book.series.map { $0.isEmpty ? "" : ", including earlier books in \($0)" } ?? ""). No spoilers past your page.").font(.footnote).foregroundStyle(.secondary) }
+                if let error { Text(error).foregroundStyle(.red) }
+                else if job?.status != "done" { HStack { Spacer(); VStack(spacing: 10) { ShelfLoader(size: 30); Text(job?.stage ?? "Reading…").font(.footnote).foregroundStyle(.secondary) }; Spacer() }.padding(.vertical, 30) }
+                else {
+                    ForEach(list) { c in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(c.name).font(Theme.display(17))
+                                if !c.role.isEmpty { Text(c.role).font(.caption.weight(.semibold)).foregroundStyle(Theme.accent) }
+                                if c.fromEarlierBook { Text("Earlier book").font(.caption2).padding(.horizontal, 6).padding(.vertical, 2).background(Theme.card, in: Capsule()) }
+                            }
+                            if !c.aka.isEmpty { Text("Also: \(c.aka)").font(.caption).foregroundStyle(.tertiary) }
+                            Text(c.description).font(.subheadline).foregroundStyle(.secondary)
+                        }.padding(.vertical, 4)
+                    }
+                }
+            }
+            .navigationTitle("Characters").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        .task {
+            guard let api else { return }
+            struct Pos: Encodable { let chapterIndex: Int?; let chapterFraction: Double? }
+            do {
+                let ref: JobRef = try await api.send("/api/books/\(book.id)/characters", method: "POST", body: Pos(chapterIndex: chapterIndex, chapterFraction: chapterFraction))
+                while !Task.isCancelled {
+                    let j: RecapJob = try await api.send("/api/recap/\(ref.jobId)"); job = j
+                    if j.status == "error" { error = j.error; break }
+                    if j.status != "running" { break }
+                    try await Task.sleep(for: .seconds(1.5))
+                }
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+}
+
+// MARK: - Dictionary
+
+/// Apple's built-in dictionary when it knows the word; otherwise Folio's server lookup (with AI context fallback).
+struct DefineSheet: View {
+    let word: String; let context: String; let api: APIClient?
+    @State private var def: Definition?
+    @State private var error: String?
+    private var systemHas: Bool { UIReferenceLibraryViewController.dictionaryHasDefinition(forTerm: word) }
+    var body: some View {
+        if systemHas { SystemDictionary(term: word).ignoresSafeArea() }
+        else {
+            NavigationStack {
+                List {
+                    if let def {
+                        if !def.phonetic.isEmpty { Text(def.phonetic).foregroundStyle(.secondary) }
+                        ForEach(def.meanings, id: \.self) { m in
+                            Section(m.partOfSpeech) { ForEach(m.definitions, id: \.self) { Text($0) } }
+                        }
+                        if def.source == "ai" { Text("Explained by AI from the sentence around it.").font(.caption).foregroundStyle(.tertiary) }
+                    } else if let error { Text(error).foregroundStyle(.secondary) }
+                    else { HStack { Spacer(); ShelfLoader(); Spacer() }.padding(.vertical, 24) }
+                }
+                .navigationTitle(word).navigationBarTitleDisplayMode(.inline)
+            }
+            .presentationDetents([.medium, .large])
+            .task {
+                guard let api else { return }
+                let q = { (s: String) in s.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "" }
+                do { def = try await api.send("/api/define?word=\(q(word))&context=\(q(context))&lang=\(Locale.current.language.languageCode?.identifier ?? "en")") }
+                catch { self.error = error.localizedDescription }
+            }
+        }
+    }
+}
+
+private struct SystemDictionary: UIViewControllerRepresentable {
+    let term: String
+    func makeUIViewController(context: Context) -> UIReferenceLibraryViewController { UIReferenceLibraryViewController(term: term) }
+    func updateUIViewController(_ vc: UIReferenceLibraryViewController, context: Context) {}
 }

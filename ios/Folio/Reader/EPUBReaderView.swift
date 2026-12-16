@@ -52,6 +52,9 @@ struct Selection: Equatable { let cfi: String; let text: String; let point: CGPo
     var onOpened: (() -> Void)?
     var onCenterTap: (() -> Void)?
     var onHighlightTap: ((Annotation) -> Void)?
+    var onTurn: ((Int) -> Void)?
+    var onRelocated: ((Location) -> Void)?
+    var pendingTurn: (() -> Void)?
     private var saveTask: Task<Void, Never>?
 
     init(book: Book) { self.book = book }
@@ -93,12 +96,16 @@ struct Selection: Equatable { let cfi: String; let text: String; let point: CGPo
                              chapterTitle: m["chapterTitle"] as? String ?? "", page: m["page"] as? Int ?? 1, pages: m["pages"] as? Int ?? 1)
             if loc != nil { session?.page() }
             loc = l; selection = nil
+            onRelocated?(l)
+            if let t = pendingTurn { pendingTurn = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { t() } }
             if FileManager.default.fileExists(atPath: locationsFile.path) { hasLocations = true }
             session?.progress(l.percent)
             saveProgress(l); refreshBookmark()
         case "tap":
             session?.activity(); selection = nil
             if m["zone"] as? String == "center" { onCenterTap?() }
+        case "turn":
+            onTurn?(m["dir"] as? Int ?? 1)
         case "selected":
             selection = Selection(cfi: m["cfi"] as? String ?? "", text: m["text"] as? String ?? "", point: CGPoint(x: m["x"] as? Double ?? 0, y: m["y"] as? Double ?? 0))
         case "highlightTapped":
@@ -195,8 +202,12 @@ private struct EPUBReaderContent: View {
     @State private var slider: Double?
     @State private var backCfi: String?
     @State private var confirmRemove: Annotation?
+    @State private var scrubLabel = ""
+    @State private var lookup: Lookup?
+    @State private var showCharacters = false
 
     enum SheetKind: String, Identifiable { case toc, appearance, recap; var id: String { rawValue } }
+    struct Lookup: Identifiable { let word: String; let context: String; var id: String { word } }
 
     init(book: Book, file: URL, forceRecap: Bool) {
         self.book = book; self.file = file; self.forceRecap = forceRecap
@@ -207,19 +218,23 @@ private struct EPUBReaderContent: View {
     private var theme: ReaderTheme { .named(themeName) }
 
     private func prefsJSON() -> String {
-        let d: [String: Any] = ["theme": themeName, "font": prefs.font, "size": prefs.size, "lineHeight": prefs.lineHeight, "justify": prefs.justify, "flow": prefs.flow, "spread": prefs.spread]
+        var d: [String: Any] = ["theme": themeName, "font": prefs.font, "size": prefs.size, "lineHeight": prefs.lineHeight, "justify": prefs.justify, "flow": prefs.flow, "spread": prefs.spread,
+                                "publisherStyles": prefs.publisherStyles, "pageAnim": prefs.pageAnim]
+        if let l = prefs.sizeLandscape { d["sizeLandscape"] = l }
         return (try? String(data: JSONSerialization.data(withJSONObject: d), encoding: .utf8)) ?? "{}"
     }
 
     var body: some View {
         ZStack {
             theme.bg.ignoresSafeArea()
+            if prefs.texture { PaperTexture() }
             VStack(spacing: 0) {
                 Text(model.loc?.chapterTitle.isEmpty == false ? model.loc!.chapterTitle : book.title).font(.caption).foregroundStyle(theme.muted).lineLimit(1).frame(height: 34).padding(.horizontal, 60)
                 EPUBWebView(model: model, file: file).padding(.horizontal, CGFloat(prefs.margin) * 4)
                 footer.frame(height: 30)
             }
             .opacity(model.opened ? 1 : 0)
+            if prefs.lineGuide && model.opened { LineGuide(bg: theme.bg, accent: Theme.accent).padding(.top, 34).padding(.bottom, 30) }
             if !model.opened {
                 VStack(spacing: 14) {
                     if let e = model.error { Text(e).foregroundStyle(.red).multilineTextAlignment(.center); Button("Close") { dismiss() } } else { ShelfLoader() }
@@ -244,11 +259,14 @@ private struct EPUBReaderContent: View {
             case .recap: RecapSheet(book: book, api: app.api, chapterIndex: model.loc?.index, chapterFraction: model.loc?.frac)
             }
         }
+        .sheet(isPresented: $showCharacters) { CharactersSheet(book: book, api: app.api, chapterIndex: model.loc?.index, chapterFraction: model.loc?.frac) }
+        .sheet(item: $lookup) { l in DefineSheet(word: l.word, context: l.context, api: app.api) }
         .confirmationDialog("Remove this highlight?", isPresented: Binding(get: { confirmRemove != nil }, set: { if !$0 { confirmRemove = nil } }), presenting: confirmRemove) { a in
             Button("Remove highlight", role: .destructive) { model.remove(a) }
         } message: { a in Text(a.note?.isEmpty == false ? a.note! : a.text) }
         .onAppear(perform: setup)
-        .onDisappear { model.session?.stop(); model.speech.pause(); UIApplication.shared.isIdleTimerDisabled = false }
+        .onDisappear { model.session?.stop(); model.speech.pause(); UIApplication.shared.isIdleTimerDisabled = false; OrientationLock.set("auto"); LiveActivityManager.shared.end() }
+        .onChange(of: prefs.orientationLock) { _, v in OrientationLock.set(v) }
         .onChange(of: prefs) { _, p in
             p.save()
             model.js("folio.setPrefs(\(prefsJSON()))")
@@ -267,11 +285,34 @@ private struct EPUBReaderContent: View {
         model.speech.onFinished = { [weak model] in model?.js("folio.sectionDone()") }
         model.onCenterTap = { chrome.toggle() }
         model.onHighlightTap = { confirmRemove = $0 }
+        model.onTurn = { dir in animateTurn(dir) }
+        model.onRelocated = { l in LiveActivityManager.shared.update(percent: l.percent, detail: l.chapterTitle) }
+        OrientationLock.set(prefs.orientationLock)
         model.onOpened = {
+            LiveActivityManager.shared.start(book: book, percent: book.progress.percent, detail: book.progress.chapterTitle, minutesToday: app.stats?.today.minutes ?? 0, goal: app.stats?.today.goal ?? 20)
             if forceRecap { sheet = .recap }
             else if book.recapOffer { if book.recapMode == "auto" { sheet = .recap } else { withAnimation { recapPrompt = true } } }
         }
         UIApplication.shared.isIdleTimerDisabled = prefs.keepAwake
+    }
+
+    /// Native page turn: snapshot the current page, turn underneath it, then curl or slide the snapshot away.
+    private func animateTurn(_ dir: Int) {
+        guard let web = model.web else { model.js(dir > 0 ? "folio.next()" : "folio.prev()"); return }
+        let reduce = UIAccessibility.isReduceMotionEnabled
+        let snap = reduce ? nil : web.snapshotView(afterScreenUpdates: false)
+        if let snap { snap.frame = web.bounds; web.addSubview(snap) }
+        let style = prefs.pageAnim
+        model.pendingTurn = { [weak web, weak snap] in
+            guard let web, let snap else { return }
+            if style == "curl" {
+                UIView.transition(with: web, duration: 0.42, options: [dir > 0 ? .transitionCurlUp : .transitionCurlDown, .allowUserInteraction]) { snap.removeFromSuperview() }
+            } else {
+                UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut, .allowUserInteraction], animations: { snap.transform = CGAffineTransform(translationX: CGFloat(-dir) * web.bounds.width * 0.35, y: 0); snap.alpha = 0 }) { _ in snap.removeFromSuperview() }
+            }
+        }
+        model.js(dir > 0 ? "folio.next()" : "folio.prev()")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak snap] in if let t = model.pendingTurn { model.pendingTurn = nil; t() } else { snap?.removeFromSuperview() } }
     }
 
     private func jump(_ target: String) { backCfi = model.loc?.cfi; sheet = nil; model.js("folio.display(\(EPUBModel.quote(target)))") }
@@ -300,6 +341,7 @@ private struct EPUBReaderContent: View {
                 VStack(spacing: 0) { Text(book.title).font(Theme.display(15)).lineLimit(1); Text(book.authors).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
                 Spacer()
                 iconButton("sparkles") { sheet = .recap }
+                iconButton("person.2") { showCharacters = true }
                 iconButton(speaking ? "speaker.wave.2.fill" : "speaker.wave.2") { if speaking { stopSpeech() } else { speaking = true; toggleSpeech() } }
                 iconButton(model.bookmarkCfi != nil ? "bookmark.fill" : "bookmark") { model.toggleBookmark() }
                 iconButton("textformat.size") { sheet = .appearance }
@@ -311,8 +353,11 @@ private struct EPUBReaderContent: View {
                     Button { backCfi = nil; model.js("folio.display(\(EPUBModel.quote(b)))") } label: { Label("Back to where you were", systemImage: "arrow.uturn.backward").font(.footnote.weight(.semibold)).padding(.horizontal, 14).padding(.vertical, 8).background(.thinMaterial, in: Capsule()) }
                 }
                 HStack(spacing: 12) {
-                    Text(slider.map { "\(Int($0 * 100))%" } ?? (model.loc?.chapterTitle ?? "")).font(.caption).lineLimit(1).frame(width: 90, alignment: .leading)
-                    Slider(value: Binding(get: { slider ?? model.loc?.percent ?? 0 }, set: { slider = $0 }), in: 0...1) { editing in
+                    Text(slider != nil ? (scrubLabel.isEmpty ? "\(Int((slider ?? 0) * 100))%" : scrubLabel) : (model.loc?.chapterTitle ?? "")).font(.caption).lineLimit(1).frame(width: 120, alignment: .leading)
+                    Slider(value: Binding(get: { slider ?? model.loc?.percent ?? 0 }, set: { v in
+                        slider = v
+                        model.web?.evaluateJavaScript("folio.labelAt(\(v))") { r, _ in MainActor.assumeIsolated { scrubLabel = (r as? String) ?? "" } }
+                    }), in: 0...1) { editing in
                         if !editing, let v = slider { backCfi = model.loc?.cfi; model.js("folio.displayPercent(\(v))"); slider = nil }
                     }.disabled(!model.hasLocations)
                     Text(model.hasLocations ? "\(Int((model.loc?.percent ?? 0) * 100))%" : "…").font(.caption.monospacedDigit()).frame(width: 40)
@@ -332,6 +377,13 @@ private struct EPUBReaderContent: View {
             HStack(spacing: 8) {
                 ForEach(["yellow", "green", "blue", "pink"], id: \.self) { c in
                     Button { model.highlight(color: c) } label: { Circle().fill(Color(hex: UInt32(EPUBModel.colors[c]!.dropFirst(), radix: 16) ?? 0)).frame(width: 26, height: 26).overlay(Circle().strokeBorder(.white.opacity(0.3), lineWidth: 2)) }
+                }
+                if s.text.split(separator: " ").count <= 4 {
+                    Button {
+                        let sel = s; model.selection = nil
+                        model.web?.evaluateJavaScript("folio.sentenceAround(\(EPUBModel.quote(sel.cfi)))") { r, _ in MainActor.assumeIsolated { lookup = Lookup(word: sel.text, context: (r as? String) ?? "") } }
+                        model.js("folio.clearSelection()")
+                    } label: { Text("Define").font(.footnote.weight(.semibold)).padding(.horizontal, 6).frame(height: 26) }
                 }
                 Button { UIPasteboard.general.string = s.text; model.selection = nil; model.js("folio.clearSelection()") } label: { Image(systemName: "doc.on.doc").frame(width: 30, height: 26) }
             }
@@ -406,26 +458,44 @@ struct AppearanceSheet: View {
                     }.padding(.vertical, 4)
                 }
                 if !pdf {
+                    Section {
+                        ForEach(prefs.presets) { p in Button(p.name) { prefs.apply(p) } }.onDelete { prefs.presets.remove(atOffsets: $0) }
+                        Button { presetName = "Preset \(prefs.presets.count + 1)"; namingPreset = true } label: { Label("Save current as preset", systemImage: "plus") }
+                    } header: { Text("Presets") } footer: { Text("A preset saves theme, font, size, spacing and texture together.") }
                     Section("Font") {
                         Picker("Font", selection: $prefs.font) { ForEach(readerFonts, id: \.id) { f in Text(f.label).font(f.font).tag(f.id) } }.pickerStyle(.navigationLink)
                         Stepper("Size \(prefs.size)%", value: $prefs.size, in: 60...220, step: 6)
+                        Toggle("Different size in landscape", isOn: Binding(get: { prefs.sizeLandscape != nil }, set: { prefs.sizeLandscape = $0 ? prefs.size : nil }))
+                        if let l = prefs.sizeLandscape { Stepper("Landscape size \(l)%", value: Binding(get: { prefs.sizeLandscape ?? l }, set: { prefs.sizeLandscape = $0 }), in: 60...220, step: 6) }
                         Stepper(String(format: "Line spacing %.1f", prefs.lineHeight), value: $prefs.lineHeight, in: 1.1...2.4, step: 0.1)
                         Stepper("Margins \(prefs.margin)", value: $prefs.margin, in: 0...12)
                         Toggle("Justify text", isOn: $prefs.justify)
+                        Toggle("Keep the book's own layout", isOn: $prefs.publisherStyles)
                     }
                     Section("Layout") {
                         Picker("Layout", selection: $prefs.flow) { Text("Pages").tag("paginated"); Text("Scroll").tag("scrolled") }.pickerStyle(.segmented)
                         Toggle("Two pages when wide", isOn: Binding(get: { prefs.spread != "none" }, set: { prefs.spread = $0 ? "auto" : "none" }))
+                        Toggle("Line guide", isOn: $prefs.lineGuide)
+                        Picker("Page turn", selection: $prefs.pageAnim) { Text("Curl").tag("curl"); Text("Slide").tag("slide"); Text("None").tag("none") }
                     }
                 }
                 Section {
+                    Toggle("Paper texture", isOn: $prefs.texture)
                     if let pdfInvert { Toggle("Darken pages in dark themes", isOn: pdfInvert) }
                     Toggle("Keep screen awake", isOn: $prefs.keepAwake)
+                    Picker("Orientation", selection: $prefs.orientationLock) { Text("Rotate freely").tag("auto"); Text("Portrait").tag("portrait"); Text("Landscape").tag("landscape") }
                 }
             }
             .navigationTitle("Appearance").navigationBarTitleDisplayMode(.inline)
+            .alert("Name this preset", isPresented: $namingPreset) {
+                TextField("Name", text: $presetName)
+                Button("Save") { let n = presetName.trimmingCharacters(in: .whitespaces); guard !n.isEmpty else { return }; prefs.presets.removeAll { $0.name == n }; prefs.presets.append(prefs.preset(named: n)) }
+                Button("Cancel", role: .cancel) {}
+            }
         }
     }
+    @State private var namingPreset = false
+    @State private var presetName = ""
     func swatch<S: ShapeStyle>(_ id: String, bg: S, fg: Color, label: String) -> some View {
         Button { prefs.theme = id } label: {
             Text(label).font(.system(size: 14, weight: .semibold, design: .serif)).foregroundStyle(fg).frame(width: 42, height: 42).background(bg, in: Circle())

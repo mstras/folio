@@ -47,6 +47,7 @@ struct FeedView: View {
     @State private var error: String?
     @State private var loadingMore = false
     @State private var detail: Entry?
+    @AppStorage(LibraryView_.key) private var mode = "grid"
 
     private let grid = [GridItem(.adaptive(minimum: 104, maximum: 160), spacing: 16, alignment: .top)]
 
@@ -72,7 +73,10 @@ struct FeedView: View {
                         }
                     }
                     let books = feed.entries.filter(\.isBook)
-                    if !books.isEmpty {
+                    if !books.isEmpty && mode == "shelf" {
+                        BookshelfView(entries: books) { detail = $0 }
+                        if feed.links.nextURL != nil { Button("Load more") { Task { await loadMore() } }.frame(maxWidth: .infinity) }
+                    } else if !books.isEmpty {
                         LazyVGrid(columns: grid, alignment: .leading, spacing: 24) {
                             ForEach(books) { e in
                                 Button { detail = e } label: { BookTile(entry: e) }.buttonStyle(.plain)
@@ -91,6 +95,7 @@ struct FeedView: View {
         .navigationTitle(route.url == nil ? "" : route.title)
         .navigationBarTitleDisplayMode(route.url == nil ? .automatic : .inline)
         .refreshable { await load(refresh: true) }
+        .toolbar { if feed?.entries.contains(where: \.isBook) == true { ToolbarItem(placement: .topBarTrailing) { ViewModePicker() } } }
         .task { if feed == nil { await load() } }
         .sheet(item: $detail) { BookDetailSheet(entry: $0) }
     }
@@ -145,6 +150,7 @@ struct RecentGridView: View {
     @State private var items: [Entry] = []
     @State private var filter: Int?
     @State private var detail: Entry?
+    @AppStorage(LibraryView_.key) private var mode = "grid"
     var body: some View {
         ScrollView {
             if model.sources.count > 1 {
@@ -152,14 +158,19 @@ struct RecentGridView: View {
                     HStack { chip("All", nil); ForEach(model.sources) { chip($0.name, $0.id) } }.padding(.horizontal, 20)
                 }
             }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 104, maximum: 160), spacing: 16, alignment: .top)], spacing: 24) {
-                ForEach(items.filter { filter == nil || $0.sourceId == filter }) { e in
-                    Button { detail = e } label: { BookTile(entry: e, showNew: true) }.buttonStyle(.plain).disabled(!e.isBook)
-                }
-            }.padding(20)
+            let shown = items.filter { filter == nil || $0.sourceId == filter }
+            if mode == "shelf" { BookshelfView(entries: shown) { detail = $0 }.padding(.vertical, 20) }
+            else {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 104, maximum: 160), spacing: 16, alignment: .top)], spacing: 24) {
+                    ForEach(shown) { e in
+                        Button { detail = e } label: { BookTile(entry: e, showNew: true) }.buttonStyle(.plain).disabled(!e.isBook)
+                    }
+                }.padding(20)
+            }
         }
         .background(Theme.background)
         .navigationTitle("Recently added")
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { ViewModePicker() } }
         .task { if let api = model.api, let r: RecentResponse = try? await api.send("/api/recent?limit=100") { items = r.items } }
         .sheet(item: $detail) { BookDetailSheet(entry: $0) }
     }

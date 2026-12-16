@@ -86,5 +86,5 @@ struct NowReadingWidget: Widget {
 }
 
 @main struct FolioWidgetBundle: WidgetBundle {
-    var body: some Widget { NowReadingWidget(); StreakWidget() }
+    var body: some Widget { NowReadingWidget(); StreakWidget(); ReadingLiveActivity() }
 }

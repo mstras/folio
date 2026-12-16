@@ -3,6 +3,7 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @AppStorage("appearance") private var appearance = "dark"
+    @AppStorage("liveActivities") private var liveActivities = true
     @State private var settings: ServerSettings?
     @State private var editing: SourceDraft?
 
@@ -23,6 +24,7 @@ struct SettingsView: View {
             }
             Section("Appearance") {
                 Picker("Theme", selection: $appearance) { Text("Dark").tag("dark"); Text("Light").tag("light"); Text("System").tag("system") }.pickerStyle(.segmented)
+                Toggle("Live Activity while reading", isOn: $liveActivities)
             }
             if let s = Binding($settings) {
                 Section("Goals") {
@@ -77,15 +79,17 @@ struct SourceEditor: View {
             Form {
                 TextField("Name", text: $draft.name)
                 Picker("Server", selection: $draft.type) {
-                    Text("Calibre-Web").tag("calibre-web"); Text("Calibre").tag("calibre"); Text("Komga").tag("komga"); Text("Kavita").tag("kavita"); Text("Other OPDS").tag("generic")
+                    Text("Calibre-Web").tag("calibre-web"); Text("Calibre").tag("calibre"); Text("Komga").tag("komga"); Text("Kavita").tag("kavita"); Text("Audiobookshelf").tag("audiobookshelf"); Text("Other OPDS").tag("generic")
                 }
                 Section {
-                    TextField("OPDS URL", text: $draft.url).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    if draft.type != "kavita" {
+                    TextField(draft.type == "audiobookshelf" ? "Server URL" : "OPDS URL", text: $draft.url).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    if draft.type == "audiobookshelf" {
+                        SecureField("API token", text: $draft.password)
+                    } else if draft.type != "kavita" {
                         TextField("Username", text: $draft.username).textInputAutocapitalization(.never).autocorrectionDisabled()
                         SecureField(draft.type == "komga" ? "Password or API key" : "Password", text: $draft.password)
                     }
-                } footer: { Text(draft.type == "kavita" ? "Paste the OPDS URL from Kavita → Settings → Account; it already includes your API key." : draft.type == "komga" ? "Usually https://komga.example.com/opds/v1.2/catalog" : "Usually https://books.example.com/opds") }
+                } footer: { Text(draft.type == "audiobookshelf" ? "Your Audiobookshelf address, and an API token from Settings → Users → your user." : draft.type == "kavita" ? "Paste the OPDS URL from Kavita → Settings → Account; it already includes your API key." : draft.type == "komga" ? "Usually https://komga.example.com/opds/v1.2/catalog" : "Usually https://books.example.com/opds") }
                 if let status { Section { Text(status).font(.footnote) } }
             }
             .navigationTitle(draft.sourceId == nil ? "Add library" : "Edit library")

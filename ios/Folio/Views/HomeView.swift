@@ -104,6 +104,7 @@ struct HomeView: View {
                                     Text("\(Int(b.progress.percent * 100))% · \(b.authors)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                 }.frame(width: 120)
                             }.buttonStyle(.plain)
+                            .contextMenu { BookActions(book: b) {} }
                         }
                     }.padding(.vertical, 6)
                 }.scrollClipDisabled()

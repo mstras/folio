@@ -54,7 +54,7 @@ struct Entry: Codable, Identifiable, Hashable {
         return Date().timeIntervalSince(d) < 14 * 86400
     }
     private static let frac: ISO8601DateFormatter = { let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f }()
-    var readable: Bool { ["epub", "pdf", "audio"].contains(format ?? "") }
+    var readable: Bool { ["epub", "pdf", "audio", "cbz", "cbr"].contains(format ?? "") }
 }
 
 struct FeedLinks: Codable, Hashable {
@@ -101,6 +101,10 @@ struct Book: Codable, Identifiable, Hashable {
     var recapMode: String
     var finishedAt: Double?
     var lastOpened: Double?
+    var archived: Bool?
+    var source: String?
+    var isComic: Bool { format == "cbz" || format == "cbr" }
+    var fromAudiobookshelf: Bool { source == "audiobookshelf" }
 }
 
 struct DayMinutes: Codable, Hashable, Identifiable { let day: String; let minutes: Int; var id: String { day } }
@@ -144,3 +148,10 @@ struct ServerSettings: Codable {
     var recapMinBreakHours: Double
     var aiReady: Bool?
 }
+
+struct Track: Codable, Hashable { let index: Int; let duration: Double; let startOffset: Double; let url: String }
+struct TracksResponse: Codable { let tracks: [Track] }
+struct ComicPage: Codable, Hashable, Identifiable { let index: Int; let name: String; let url: String; var id: Int { index } }
+struct PagesResponse: Codable { let count: Int; let pages: [ComicPage] }
+struct BookCharacter: Codable, Hashable, Identifiable { let name: String; let aka: String; let role: String; let description: String; let fromEarlierBook: Bool; var id: String { name } }
+struct Definition: Codable { struct Meaning: Codable, Hashable { let partOfSpeech: String; let definitions: [String] }; let word: String; let source: String; let phonetic: String; let meanings: [Meaning] }

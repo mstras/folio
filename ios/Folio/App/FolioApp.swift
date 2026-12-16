@@ -1,7 +1,12 @@
 import SwiftUI
 
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask { OrientationLock.mask }
+}
+
 @main
 struct FolioApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var model = AppModel()
     @AppStorage("appearance") private var appearance = "dark"
 
@@ -29,6 +34,7 @@ struct RootView: View {
         TabView {
             NavigationStack { HomeView() }.tabItem { Label("Home", systemImage: "house") }
             NavigationStack { LibraryView() }.tabItem { Label("Library", systemImage: "books.vertical") }
+            NavigationStack { BooksView() }.tabItem { Label("My books", systemImage: "bookmark") }
             NavigationStack { StatsView() }.tabItem { Label("Stats", systemImage: "chart.bar") }
             NavigationStack { SettingsView() }.tabItem { Label("Settings", systemImage: "gearshape") }
         }
