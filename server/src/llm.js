@@ -11,12 +11,20 @@ export async function complete(system, user, { maxTokens = 1200 } = {}) {
   const t = setTimeout(() => ctrl.abort(), 300000);
   try {
     if (ai.provider === 'gemini') {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(ai.geminiModel)}:generateContent`;
-      const r = await fetch(url, { method: 'POST', signal: ctrl.signal, headers: { 'Content-Type': 'application/json', 'x-goog-api-key': ai.geminiKey },
-        body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: user }] }], generationConfig: { temperature: 0.4, maxOutputTokens: maxTokens * 4, ...(/2\.5-flash/.test(ai.geminiModel) ? { thinkingConfig: { thinkingBudget: 0 } } : {}) } }) });
-      const j = await r.json();
+      // Recaps don't need extended reasoning, and Gemini bills thinking tokens as output.
+      // Gemini 3 uses thinkingLevel; older models use thinkingBudget. If a model rejects it, retry without.
+      const thinking = /gemini-[3-9]/.test(ai.geminiModel) ? { thinkingLevel: 'low' } : /2\.5-flash/.test(ai.geminiModel) ? { thinkingBudget: 0 } : null;
+      const call = async (withThinking) => {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(ai.geminiModel)}:generateContent`;
+        const r = await fetch(url, { method: 'POST', signal: ctrl.signal, headers: { 'Content-Type': 'application/json', 'x-goog-api-key': ai.geminiKey },
+          body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: user }] }],
+            generationConfig: { temperature: 0.4, maxOutputTokens: maxTokens * 4, ...(withThinking && thinking ? { thinkingConfig: thinking } : {}) } }) });
+        return { r, j: await r.json() };
+      };
+      let { r, j } = await call(true);
+      if (r.status === 400 && thinking && /think/i.test(j.error?.message || '')) ({ r, j } = await call(false));
       if (!r.ok) throw new Error(j.error?.message || `Gemini error ${r.status}`);
-      return (j.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('').trim();
+      return (j.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('').trim();
     }
     if (ai.provider === 'ollama') {
       const r = await fetch(ai.ollamaUrl.replace(/\/$/, '') + '/api/chat', { method: 'POST', signal: ctrl.signal, headers: { 'Content-Type': 'application/json' },

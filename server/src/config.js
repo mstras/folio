@@ -19,7 +19,7 @@ export const config = {
   ai: {
     provider: process.env.AI_PROVIDER || (process.env.GEMINI_API_KEY ? 'gemini' : process.env.OLLAMA_URL ? 'ollama' : process.env.OPENAI_API_KEY ? 'openai' : ''),
     geminiKey: process.env.GEMINI_API_KEY || '',
-    geminiModel: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+    geminiModel: process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
     ollamaUrl: process.env.OLLAMA_URL || '',
     ollamaModel: process.env.OLLAMA_MODEL || 'llama3.1:8b',
     openaiBase: process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1',

@@ -43,7 +43,7 @@ Folio finds each library's "recently added" feed automatically. You can override
 | `APP_PASSWORD` | Sign-in password for the web and iOS apps. Leave empty to disable sign-in (LAN only). |
 | `DATA_DIR` | Database, downloaded books and cover cache (default `/data`) |
 | `AI_PROVIDER` | `gemini`, `ollama` or `openai`. Inferred from the keys below if not set. |
-| `GEMINI_API_KEY`, `GEMINI_MODEL` | Default model `gemini-2.5-flash` |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | Default model `gemini-3.5-flash-lite`; use `gemini-3.8-flash` for richer recaps |
 | `OLLAMA_URL`, `OLLAMA_MODEL` | e.g. `http://ollama:11434`, `llama3.1:8b` |
 | `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_MODEL` | Any OpenAI-compatible endpoint |
 | `SOURCE_n_NAME/TYPE/URL/USERNAME/PASSWORD` | Optionally pre-configure libraries (n = 1…10) |
