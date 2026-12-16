@@ -5,17 +5,22 @@
   </picture>
 </p>
 
-A self-hosted reading app for your OPDS libraries (Calibre-Web, Calibre, Komga, Kavita), with a web/PWA reader and a native iPhone & iPad app. Its home screen puts **what's new in your library** first.
+A self-hosted reading app for your OPDS libraries (Calibre-Web, Calibre, Komga, Kavita) and Audiobookshelf, with a web/PWA reader and a native iPhone & iPad app. Its home screen puts **what's new in your library** first.
 
 ![Folio home screen](docs/screenshots/home.png)
 
 - **Library-first home.** Continue-reading hero, a **Recently added** shelf merged from every library, and library cards with one-tap shortcuts (Authors, Series, Categories…).
-- **Readers.** EPUB (epub.js) with themes, fonts (including OpenDyslexic and Atkinson Hyperlegible), size, spacing, margins, pages or scroll, and two-page spreads. Also a PDF reader and an audiobook player.
+- **Readers.** EPUB (epub.js) with themes, fonts (including OpenDyslexic and Atkinson Hyperlegible), size, spacing, margins, pages or scroll, and two-page spreads. Also a PDF reader, a **comics and manga reader** (CBZ/CBR, fit page, width or height, right-to-left, spreads) and an audiobook player.
+- **Reading comfort.** Saved reading presets, a separate landscape text size, paper texture, a line guide, "keep the book's own layout", orientation lock, page-curl (iOS) or slide turns, and your exact place kept when you rotate.
+- **Bookshelf view.** Browse any library as spines on shelves, with new arrivals leaning in.
+- **Characters and word lookup.** A spoiler-free character list that carries across a series, and a dictionary on any word (Apple's dictionary on iOS).
+- **My books.** Reading, finished and archived lists. Archive hides a book without losing its highlights or stats.
 - **Story so far.** When you open a book you're partway through, Folio offers an AI recap of everything up to your page, and never past it. It works with Gemini, Ollama or any OpenAI-compatible API, and chapter summaries are cached so later recaps are quick.
 - **Read aloud** with sentence highlighting and automatic page turns.
 - **Highlights, notes and bookmarks**, with Markdown export.
 - **Stats.** Automatic time tracking, a daily goal, streaks, a reading calendar, a monthly wrap, a yearly goal and achievements.
-- **Widgets (iOS).** *Now reading* and *Reading streak*, including Lock Screen versions.
+- **Widgets (iOS).** *Now reading* and *Reading streak*, including Lock Screen versions, and a **Live Activity** on the Lock Screen and Dynamic Island while you read or listen.
+- **Audiobookshelf.** Browse your Audiobookshelf libraries, stream multi-part audiobooks, read its ebooks, and sync progress both ways. Audiobooks also play in **CarPlay**.
 - **Sync.** Progress, highlights and stats live on your server, so web and iOS stay in step.
 
 ## Screenshots
@@ -60,6 +65,7 @@ Open the web app, go to **Settings → Add library**, and paste your OPDS URL:
 | Calibre content server | `http://host:8080/opds` | Calibre user (if enabled) |
 | Komga | `https://komga.example.com/opds/v1.2/catalog` | username + password, or API key as password |
 | Kavita | copy from *Settings → Account → OPDS URL* | none (the API key is in the URL) |
+| Audiobookshelf | your server address, e.g. `https://abs.example.com` | an API token from *Settings → Users → your user* |
 
 Folio finds each library's "recently added" feed automatically. You can override it under *Advanced*.
 
@@ -100,6 +106,13 @@ The mark is a row of book spines on a shelf, with the newest one leaning in, a n
 |---|---|---|---|
 | Dark mode | `#EAA53C` | `#C38830` | `#A06E25` |
 | Light mode | `#D59536` | `#B27B2B` | `#8E6120` |
+
+### CarPlay
+CarPlay audio apps need an entitlement that Apple grants on request. Request **CarPlay Audio** at [developer.apple.com/contact/carplay](https://developer.apple.com/contact/carplay/). Once it's approved:
+1. Add `com.apple.developer.carplay-audio: true` to `entitlements.properties` for the Folio target in `ios/project.yml`.
+2. Regenerate the project with `xcodegen`.
+
+Until then, CarPlay stays hidden and everything else works normally.
 
 ## Development
 

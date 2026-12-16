@@ -2,6 +2,29 @@
 
 All notable changes to Folio are documented here. Versions follow [Semantic Versioning](https://semver.org/); while Folio is pre-1.0, minor versions may include breaking changes.
 
+## [Unreleased]
+
+### Added
+- **Comics and manga:** CBZ/CBR reader on web and iOS, with fit page, width or height, right-to-left reading, two-page spreads in landscape, a page grid and page preloading.
+- **Audiobookshelf** as a library type: browse libraries, recently added and search; stream multi-part audiobooks as one timeline; read Audiobookshelf ebooks; two-way progress sync.
+- **Bookshelf view** for libraries, Recently added and My books, with new arrivals leaning in.
+- **My books:** Reading, Finished and Archived lists. Archive hides a book from Home and Keep reading but keeps its highlights, notes and stats.
+- **Characters:** a spoiler-free who's who up to your page, carried across earlier books in a series.
+- **Word lookup:** dictionary definitions on any selected word, with an AI explanation from the surrounding sentence as a fallback. iOS uses Apple's built-in dictionary first.
+- **Reading presets** (theme, font, size, spacing and texture together) and an optional separate text size for landscape.
+- **Paper texture**, **line guide**, and **"Keep the book's own layout"** (keeps headings, indents and drop caps while your spacing still applies).
+- **Page turns:** page curl (iOS) and slide animations, respecting Reduce Motion.
+- **Orientation lock** in the reader (iOS, and installed web apps where the browser allows it).
+- **Scrub preview:** the progress slider shows the chapter you'd land in while dragging.
+- **PDF page grid** for jumping around.
+- **iOS Live Activity** on the Lock Screen and Dynamic Island while reading or listening.
+- **CarPlay** for audiobooks: continue listening and recently added, with the system Now Playing screen. Requires Apple's CarPlay Audio entitlement.
+
+### Changed
+- Your place is re-anchored after rotating or resizing, so the page no longer drifts.
+- iOS audiobooks use a shared player, so playback keeps going from CarPlay and the Lock Screen.
+- Errors from a library server no longer sign you out of Folio.
+
 ## [0.2.0] — 2026-12-16
 
 ### Changed
