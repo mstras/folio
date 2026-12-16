@@ -1,0 +1,21 @@
+services:
+  folio:
+    image: ghcr.io/mstras/folio:latest
+    container_name: folio
+    restart: unless-stopped
+    ports:
+      - "8085:8080"
+    volumes:
+      - ./data:/data
+    environment:
+      - APP_PASSWORD=${APP_PASSWORD}          # leave empty to disable sign-in
+      # Story so far (pick one provider; can also be set in Settings)
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      # - OLLAMA_URL=http://ollama:11434
+      # - OLLAMA_MODEL=llama3.1:8b
+      # Optional: preconfigure libraries (can also be added in Settings)
+      # - SOURCE_1_NAME=Calibre-Web
+      # - SOURCE_1_TYPE=calibre-web             # calibre-web | calibre | komga | kavita | generic
+      # - SOURCE_1_URL=https://books.example.com/opds
+      # - SOURCE_1_USERNAME=michael
+      # - SOURCE_1_PASSWORD=changeme

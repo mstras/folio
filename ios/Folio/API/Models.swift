@@ -1,0 +1,146 @@
+import Foundation
+
+struct AuthInfo: Codable { let required: Bool; let ok: Bool }
+struct TokenResponse: Codable { let token: String }
+struct OK: Codable { let ok: Bool? }
+
+struct Shortcut: Codable, Hashable { let title: String; let href: String }
+
+struct Source: Codable, Identifiable, Hashable {
+    let id: Int
+    var name: String
+    var type: String
+    var url: String
+    var username: String?
+    var hasPassword: Bool?
+    var recentUrl: String?
+    var color: String?
+    var shortcuts: [Shortcut]?
+    var error: String?
+    var typeLabel: String { ["calibre-web": "Calibre-Web", "calibre": "Calibre", "komga": "Komga", "kavita": "Kavita"][type] ?? "OPDS catalog" }
+}
+
+struct Acquisition: Codable, Hashable { let href: String; let type: String?; let format: String? }
+
+struct Entry: Codable, Identifiable, Hashable {
+    let id: String
+    let kind: String
+    let title: String
+    var authors: [String]?
+    var summary: String?
+    var updated: String?
+    var cover: String?
+    var thumb: String?
+    var href: String?
+    var acquisitions: [Acquisition]?
+    var format: String?
+    var categories: [String]?
+    var series: String?
+    var seriesIndex: String?
+    var sourceId: Int?
+    var bookId: String?
+    var coverUrl: String?
+    var thumbUrl: String?
+    var percent: Double?
+    var finished: Bool?
+    var opened: Bool?
+    var sourceName: String?
+
+    var isBook: Bool { kind == "book" }
+    var authorLine: String { (authors ?? []).joined(separator: ", ") }
+    var imagePath: String? { [thumbUrl, coverUrl].compactMap { $0 }.first { !$0.isEmpty } }
+    var isNew: Bool {
+        guard opened != true, let u = updated, let d = ISO8601DateFormatter().date(from: u) ?? Self.frac.date(from: u) else { return false }
+        return Date().timeIntervalSince(d) < 14 * 86400
+    }
+    private static let frac: ISO8601DateFormatter = { let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f }()
+    var readable: Bool { ["epub", "pdf", "audio"].contains(format ?? "") }
+}
+
+struct FeedLinks: Codable, Hashable {
+    var next: String?
+    var prev: String?
+    var start: String?
+    var search: String?
+    var nextURL: String? { (next?.isEmpty ?? true) ? nil : next }
+}
+struct FeedGroup: Codable, Hashable { let title: String; let href: String?; let entries: [Entry] }
+struct Feed: Codable {
+    var title: String?
+    var entries: [Entry]
+    var groups: [FeedGroup]?
+    var links: FeedLinks
+    var url: String?
+}
+struct RecentError: Codable, Hashable { let source: String?; let error: String }
+struct RecentResponse: Codable { let items: [Entry]; let errors: [RecentError]? }
+struct SearchResult: Codable, Identifiable { let source: Source; let entries: [Entry]; let error: String?; var id: Int { source.id } }
+struct SearchResponse: Codable { let results: [SearchResult] }
+
+struct Progress: Codable, Hashable {
+    var locator: String
+    var percent: Double
+    var chapterIndex: Int
+    var chapterTitle: String
+    var chapterFraction: Double
+    var updatedAt: Double
+}
+
+struct Book: Codable, Identifiable, Hashable {
+    let id: String
+    var sourceId: Int?
+    var title: String
+    var authors: String
+    var series: String?
+    var summary: String?
+    var format: String
+    var coverUrl: String
+    var downloaded: Bool?
+    var progress: Progress
+    var recapOffer: Bool
+    var recapMode: String
+    var finishedAt: Double?
+    var lastOpened: Double?
+}
+
+struct DayMinutes: Codable, Hashable, Identifiable { let day: String; let minutes: Int; var id: String { day } }
+struct FinishedBook: Codable, Hashable, Identifiable { let id: String; let title: String; let authors: String; let finished_at: Double }
+struct MonthBook: Codable, Hashable, Identifiable { let id: String; let title: String; let authors: String; let minutes: Int }
+struct Achievement: Codable, Hashable, Identifiable { let id: String; let title: String; let desc: String; let earned: Bool }
+struct Stats: Codable {
+    struct Today: Codable { let day: String; let minutes: Int; let goal: Int }
+    struct Streak: Codable { let current: Int; let longest: Int }
+    struct Year: Codable { let minutes: Int; let finished: [FinishedBook]; let goal: Int }
+    struct Month: Codable { let minutes: Int; let books: [MonthBook]; let activeDays: Int }
+    let today: Today
+    let streak: Streak
+    let week: [DayMinutes]
+    let days: [DayMinutes]
+    let year: Year
+    let month: Month
+    let totalMinutes: Int
+    let percentPerHour: Double?
+    let achievements: [Achievement]
+}
+
+struct RecapJob: Codable { let status: String; let done: Int?; let total: Int?; let stage: String?; let result: String?; let error: String? }
+struct JobRef: Codable { let jobId: String }
+
+struct Annotation: Codable, Identifiable, Hashable {
+    let id: String
+    let kind: String
+    let locator: String
+    let text: String
+    let note: String?
+    let color: String?
+    let chapter_title: String?
+    let created_at: Double
+}
+
+struct ServerSettings: Codable {
+    var dailyGoalMinutes: Int
+    var yearlyGoalBooks: Int
+    var recapMode: String
+    var recapMinBreakHours: Double
+    var aiReady: Bool?
+}

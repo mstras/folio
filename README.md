@@ -1,0 +1,79 @@
+# Folio
+
+A self-hosted reading app for your OPDS libraries (Calibre-Web, Calibre, Komga, Kavita), with a web/PWA reader and a native iPhone & iPad app. Its home screen puts **what's new in your library** first.
+
+- **Library-first home.** Continue-reading hero, a **Recently added** shelf merged from every library, and library cards with one-tap shortcuts (Authors, Series, Categories…).
+- **Readers.** EPUB (epub.js) with themes, fonts (including OpenDyslexic and Atkinson Hyperlegible), size, spacing, margins, pages or scroll, and two-page spreads. Also a PDF reader and an audiobook player.
+- **Story so far.** When you open a book you're partway through, Folio offers an AI recap of everything up to your page, and never past it. It works with Gemini, Ollama or any OpenAI-compatible API, and chapter summaries are cached so later recaps are quick.
+- **Read aloud** with sentence highlighting and automatic page turns.
+- **Highlights, notes and bookmarks**, with Markdown export.
+- **Stats.** Automatic time tracking, a daily goal, streaks, a reading calendar, a monthly wrap, a yearly goal and achievements.
+- **Widgets (iOS).** *Now reading* and *Reading streak*, including Lock Screen versions.
+- **Sync.** Progress, highlights and stats live on your server, so web and iOS stay in step.
+
+## Server (Docker)
+
+```yaml
+services:
+  folio:
+    image: ghcr.io/mstras/folio:latest
+    restart: unless-stopped
+    ports: ["8085:8080"]
+    volumes: ["./data:/data"]
+    environment:
+      - APP_PASSWORD=change-me
+      - GEMINI_API_KEY=...            # or OLLAMA_URL / OPENAI_API_KEY (see below)
+```
+
+Open the web app, go to **Settings → Add library**, and paste your OPDS URL:
+
+| Server | OPDS URL | Auth |
+|---|---|---|
+| Calibre-Web | `https://books.example.com/opds` | Calibre-Web username + password |
+| Calibre content server | `http://host:8080/opds` | Calibre user (if enabled) |
+| Komga | `https://komga.example.com/opds/v1.2/catalog` | username + password, or API key as password |
+| Kavita | copy from *Settings → Account → OPDS URL* | none (the API key is in the URL) |
+
+Folio finds each library's "recently added" feed automatically. You can override it under *Advanced*.
+
+### Environment
+
+| Variable | Purpose |
+|---|---|
+| `APP_PASSWORD` | Sign-in password for the web and iOS apps. Leave empty to disable sign-in (LAN only). |
+| `DATA_DIR` | Database, downloaded books and cover cache (default `/data`) |
+| `AI_PROVIDER` | `gemini`, `ollama` or `openai`. Inferred from the keys below if not set. |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | Default model `gemini-2.5-flash` |
+| `OLLAMA_URL`, `OLLAMA_MODEL` | e.g. `http://ollama:11434`, `llama3.1:8b` |
+| `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_MODEL` | Any OpenAI-compatible endpoint |
+| `SOURCE_n_NAME/TYPE/URL/USERNAME/PASSWORD` | Optionally pre-configure libraries (n = 1…10) |
+
+The AI settings can also be changed in the web app under **Settings → Story so far**.
+
+### How "Story so far" avoids spoilers
+The server extracts the book's own text up to your exact position (chapter plus how far into it you are) and sends only that, with instructions not to use outside knowledge of the book. Short reads go in a single request. For long books, earlier sections are summarised in chunks, which are cached by content, and the most recent passage is sent word for word.
+
+## iOS app
+
+`ios/` contains a SwiftUI app plus a widget extension, generated with [XcodeGen](https://github.com/yonaskolb/XcodeGen):
+
+```sh
+brew install xcodegen
+cd ios && xcodegen generate && open Folio.xcodeproj
+```
+
+Set your team in **Signing & Capabilities** for both targets. Bundle IDs default to `com.strasserco.folio` / `com.strasserco.folio.widgets` with App Group `group.com.strasserco.folio`. Change them in `project.yml` if needed. On first launch, enter your Folio server address and password.
+
+The iOS EPUB reader runs the same epub.js engine inside WKWebView (bundled, works offline), so pagination and highlights match the web reader. PDFs use PDFKit and read-aloud uses on-device voices. You can download Enhanced or Premium voices in *Settings → Accessibility → Spoken Content*.
+
+## Development
+
+```sh
+cd server && npm install && npm run dev   # http://localhost:8080
+```
+
+## API (used by both clients)
+`GET /api/recent`, `GET /api/sources`, `GET /api/sources/:id/feed?url=`, `GET /api/search?q=`, `POST /api/books`, `GET /api/books/:id/file`, `PUT /api/books/:id/progress`, `POST /api/sessions`, `GET /api/stats`, `POST /api/books/:id/recap` → `GET /api/recap/:job`, annotations under `/api/books/:id/annotations`.
+
+## License
+MIT

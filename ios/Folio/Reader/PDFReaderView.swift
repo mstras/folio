@@ -1,0 +1,152 @@
+import SwiftUI
+import PDFKit
+
+struct PDFReaderView: View {
+    let book: Book; let forceRecap: Bool
+    var body: some View { DownloadGate(book: book) { file in PDFReaderContent(book: book, file: file, forceRecap: forceRecap) } }
+}
+
+private struct OutlineItem: Identifiable { let id = UUID(); let label: String; let page: Int?; let depth: Int }
+
+private final class PDFHolder: ObservableObject {
+    let view = PDFView()
+    var doc: PDFDocument?
+}
+
+private struct PDFKitView: UIViewRepresentable {
+    let holder: PDFHolder; let bg: UIColor; let onTap: () -> Void
+    func makeUIView(context: Context) -> PDFView {
+        let v = holder.view
+        v.document = holder.doc
+        v.displayMode = .singlePage; v.displayDirection = .horizontal; v.autoScales = true
+        v.usePageViewController(true, withViewOptions: [UIPageViewController.OptionsKey.interPageSpacing: 20])
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped)); tap.cancelsTouchesInView = false
+        v.addGestureRecognizer(tap)
+        return v
+    }
+    func updateUIView(_ v: PDFView, context: Context) { v.backgroundColor = bg; context.coordinator.onTap = onTap }
+    func makeCoordinator() -> Coordinator { Coordinator(onTap: onTap) }
+    final class Coordinator: NSObject { var onTap: () -> Void; init(onTap: @escaping () -> Void) { self.onTap = onTap }; @objc func tapped() { onTap() } }
+}
+
+private struct PDFReaderContent: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    let book: Book; let file: URL; let forceRecap: Bool
+    @StateObject private var holder = PDFHolder()
+    @StateObject private var speech = Speech()
+    @State private var prefs = ReaderPrefs.load()
+    @State private var page = 1
+    @State private var count = 1
+    @State private var chrome = false
+    @State private var outline: [OutlineItem] = []
+    @State private var showTOC = false
+    @State private var showAppearance = false
+    @State private var showRecap = false
+    @State private var recapPrompt = false
+    @State private var speaking = false
+    @State private var session: SessionTracker?
+    @State private var saveTask: Task<Void, Never>?
+    @AppStorage("pdfInvert") private var invert = true
+
+    private var theme: ReaderTheme { .named(prefs.resolvedTheme(UIScreen.main.traitCollection.userInterfaceStyle == .dark ? .dark : .light)) }
+    private var chapter: String? { outline.last { ($0.page ?? .max) <= page }?.label }
+
+    var body: some View {
+        ZStack {
+            theme.bg.ignoresSafeArea()
+            Group {
+                if theme.dark && invert { PDFKitView(holder: holder, bg: .white, onTap: { chrome.toggle() }).colorInvert().hueRotation(.degrees(180)) }
+                else { PDFKitView(holder: holder, bg: UIColor(theme.bg), onTap: { chrome.toggle() }) }
+            }.ignoresSafeArea(edges: .bottom)
+            if !chrome { VStack { Spacer(); Text("\(page) of \(count)").font(.caption2).foregroundStyle(theme.muted).padding(.bottom, 6) } }
+            if chrome {
+                VStack(spacing: 0) {
+                    HStack(spacing: 4) {
+                        btn("chevron.left") { dismiss() }
+                        btn("list.bullet") { showTOC = true }
+                        Spacer()
+                        VStack(spacing: 0) { Text(book.title).font(Theme.display(15)).lineLimit(1); Text(chapter ?? book.authors).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
+                        Spacer()
+                        btn("sparkles") { showRecap = true }
+                        btn(speaking ? "speaker.wave.2.fill" : "speaker.wave.2") { if speaking { stopSpeech() } else { speaking = true; speakPage() } }
+                        btn("textformat.size") { showAppearance = true }
+                    }.padding(.horizontal, 8).padding(.vertical, 6).background(.bar)
+                    Spacer()
+                    HStack {
+                        Text("Page \(page)").font(.caption).frame(width: 70, alignment: .leading)
+                        Slider(value: Binding(get: { Double(page) }, set: { go(Int($0)) }), in: 1...Double(max(count, 2)), step: 1)
+                        Text("\(count > 1 ? Int(Double(page - 1) / Double(count - 1) * 100) : 100)%").font(.caption.monospacedDigit()).frame(width: 40)
+                    }.padding(16).background(.bar)
+                }.foregroundStyle(theme.fg).transition(.opacity)
+            }
+            if speaking { VStack { Spacer(); SpeechBar(speech: speech, prefs: $prefs, onToggle: { speech.playing ? speech.pause() : speakPage() }, onClose: stopSpeech).padding(.bottom, chrome ? 90 : 24) } }
+            if recapPrompt { VStack { Spacer(); RecapPrompt(book: book, onYes: { recapPrompt = false; showRecap = true }, onNo: { recapPrompt = false }).padding(.bottom, 40) } }
+        }
+        .preferredColorScheme(theme.dark ? .dark : .light)
+        .statusBarHidden(!chrome)
+        .animation(.easeInOut(duration: 0.2), value: chrome)
+        .sheet(isPresented: $showRecap) { RecapSheet(book: book, api: app.api, chapterIndex: page - 1, chapterFraction: 1) }
+        .sheet(isPresented: $showAppearance) {
+            AppearanceSheet(prefs: $prefs, pdf: true, pdfInvert: $invert).presentationDetents([.medium])
+        }
+        .sheet(isPresented: $showTOC) {
+            NavigationStack {
+                List(outline) { o in Button { if let p = o.page { go(p) }; showTOC = false } label: { HStack { Text(o.label).padding(.leading, CGFloat(o.depth) * 16); Spacer(); if let p = o.page { Text("\(p)").foregroundStyle(.secondary) } } } }
+                    .overlay { if outline.isEmpty { ContentUnavailableView("No outline", systemImage: "list.bullet") } }
+                    .navigationTitle("Contents").navigationBarTitleDisplayMode(.inline)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .PDFViewPageChanged, object: holder.view)) { _ in pageChanged() }
+        .onChange(of: prefs) { _, p in p.save(); speech.rate = p.rate; speech.voice = p.voice; UIApplication.shared.isIdleTimerDisabled = p.keepAwake }
+        .onAppear(perform: setup)
+        .onDisappear { session?.stop(); speech.pause(); UIApplication.shared.isIdleTimerDisabled = false }
+    }
+
+    private func btn(_ n: String, _ a: @escaping () -> Void) -> some View { Button(action: a) { Image(systemName: n).font(.system(size: 18)).frame(width: 40, height: 40) } }
+
+    private func setup() {
+        guard holder.doc == nil, let doc = PDFDocument(url: file) else { return }
+        holder.doc = doc; holder.view.document = doc
+        count = doc.pageCount
+        let start = min(max(1, Int(book.progress.locator) ?? 1), doc.pageCount)
+        if let p = doc.page(at: start - 1) { holder.view.go(to: p) }
+        page = start
+        var items: [OutlineItem] = []
+        func walk(_ o: PDFOutline?, _ depth: Int) { guard let o else { return }; for i in 0..<o.numberOfChildren { if let c = o.child(at: i) { items.append(.init(label: c.label ?? "", page: c.destination?.page.map { doc.index(for: $0) + 1 }, depth: depth)); walk(c, depth + 1) } } }
+        walk(doc.outlineRoot, 0); outline = items
+        let s = SessionTracker(bookId: book.id, api: app.api); s.start(); session = s
+        speech.rate = prefs.rate; speech.voice = prefs.voice
+        speech.onSentence = { _ in session?.activity() }
+        speech.onFinished = { if page < count { go(page + 1); DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { speakPage() } } else { stopSpeech() } }
+        UIApplication.shared.isIdleTimerDisabled = prefs.keepAwake
+        if forceRecap { showRecap = true } else if book.recapOffer { if book.recapMode == "auto" { showRecap = true } else { recapPrompt = true } }
+    }
+
+    private func go(_ p: Int) { if let pg = holder.doc?.page(at: min(max(1, p), count) - 1) { holder.view.go(to: pg) } }
+
+    private func pageChanged() {
+        guard let doc = holder.doc, let cur = holder.view.currentPage else { return }
+        let p = doc.index(for: cur) + 1
+        if p != page { session?.page() }
+        page = p
+        let percent = count > 1 ? Double(p - 1) / Double(count - 1) : 1
+        session?.progress(percent)
+        saveTask?.cancel()
+        saveTask = Task { [api = app.api, chapter] in
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled, let api else { return }
+            struct P: Encodable { let locator: String; let percent: Double; let chapterIndex: Int; let chapterTitle: String; let chapterFraction: Double }
+            _ = try? await api.send("/api/books/\(book.id)/progress", method: "PUT", body: P(locator: "\(p)", percent: percent, chapterIndex: p - 1, chapterTitle: chapter ?? "Page \(p)", chapterFraction: 1), as: OK.self)
+        }
+    }
+
+    private func speakPage() {
+        let text = (holder.doc?.page(at: page - 1)?.string ?? "").replacingOccurrences(of: "\n", with: " ")
+        var sentences: [String] = []
+        text.enumerateSubstrings(in: text.startIndex..<text.endIndex, options: .bySentences) { s, _, _, _ in if let s = s?.trimmingCharacters(in: .whitespaces), !s.isEmpty { sentences.append(s) } }
+        if sentences.isEmpty { speech.onFinished?(); return }
+        speech.load(sentences); speech.play(); session?.playing = true
+    }
+    private func stopSpeech() { speech.pause(); speaking = false; session?.playing = false }
+}
