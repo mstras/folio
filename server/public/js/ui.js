@@ -32,7 +32,9 @@ const PALETTES = [['#2b4c5e', '#16262f'], ['#6b2d2d', '#2b1313'], ['#3d5a3c', '#
 const hashStr = (s) => { let h = 0; for (const c of s || '') h = (h * 31 + c.charCodeAt(0)) | 0; return Math.abs(h); };
 export function Cover({ src, title = '', author = '', badge, format, percent, finished, onColor, style }) {
   const [state, setState] = useState(src ? 'loading' : 'none');
-  useEffect(() => setState(src ? 'loading' : 'none'), [src]);
+  const imgRef = useRef();
+  // A cached image can finish loading before this effect runs; check for that instead of resetting to "loading".
+  useEffect(() => { const im = imgRef.current; setState(!src ? 'none' : im?.complete && im.naturalWidth ? 'ok' : 'loading'); }, [src]);
   const [a, b] = PALETTES[hashStr(title) % PALETTES.length];
   const onLoad = (e) => {
     setState('ok');
@@ -45,7 +47,7 @@ export function Cover({ src, title = '', author = '', badge, format, percent, fi
   };
   return html`<div class="cover" style=${{ ...(state !== 'ok' ? { background: `linear-gradient(160deg, ${a}, ${b})` } : {}), ...style }}>
     ${state !== 'ok' && html`<div class="gen-cover"><div><b>${title}</b><div class="rule"></div></div><small>${author}</small></div>`}
-    ${src && state !== 'error' && html`<img src=${src} alt="" loading="lazy" decoding="async" class=${state === 'ok' ? 'ok' : ''} onLoad=${onLoad} onError=${() => setState('error')} />`}
+    ${src && state !== 'error' && html`<img ref=${imgRef} src=${src} alt="" loading="lazy" decoding="async" class=${state === 'ok' ? 'ok' : ''} onLoad=${onLoad} onError=${() => setState('error')} />`}
     ${badge && html`<span class="ribbon">${badge}</span>`}
     ${finished && html`<span class="check">${Icon.check()}</span>`}
     ${format && format !== 'epub' && html`<span class="fmt">${format === 'audio' ? 'Audio' : format}</span>`}

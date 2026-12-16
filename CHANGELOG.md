@@ -2,6 +2,17 @@
 
 All notable changes to Folio are documented here. Versions follow [Semantic Versioning](https://semver.org/); while Folio is pre-1.0, minor versions may include breaking changes.
 
+## [Unreleased]
+
+### Fixed
+- Audiobookshelf libraries are labelled "Audiobookshelf" on the home screen instead of "OPDS catalog".
+- Comic reader: the reading-direction and fit controls now follow the reader theme, so they stay visible on Paper and Sepia.
+- Appearance panel: checkbox options such as "Paper texture" no longer render as uppercase section labels.
+- Covers that were already cached sometimes showed the placeholder instead of the cover (most noticeable in the audiobook player).
+
+### Docs
+- README screenshots refreshed for 0.3.0: characters, dictionary, presets, paper texture and line guide, comics, bookshelf, My books and the audiobook player.
+
 ## [0.3.0] — 2026-12-16
 
 ### Added

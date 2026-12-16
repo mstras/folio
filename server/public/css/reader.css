@@ -80,3 +80,10 @@
 .page-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 14px; }
 .page-grid button { display: grid; gap: 6px; font-size: 12px; color: var(--muted); text-align: center; } .page-grid img, .page-grid canvas { width: 100%; aspect-ratio: 2/3; object-fit: contain; background: var(--card-2); border-radius: 6px; border: 2px solid transparent; }
 .page-grid button.cur img, .page-grid button.cur canvas { border-color: var(--accent); }
+
+/* Controls inside reader bars follow the reader theme, not the app theme */
+.r-bar .seg { background: color-mix(in srgb, var(--rfg) 6%, transparent); border-color: color-mix(in srgb, var(--rfg) 14%, transparent); }
+.r-bar .seg button { color: var(--rmuted); } .r-bar .seg button.on { background: color-mix(in srgb, var(--rfg) 14%, transparent); color: var(--rfg); box-shadow: none; }
+.r-toggle { margin-left: 6px; height: 34px; padding: 0 14px; border-radius: 999px; font-size: 13px; font-weight: 600; color: var(--rfg); border: 1px solid color-mix(in srgb, var(--rfg) 22%, transparent); }
+.r-toggle.on { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+.opt > label.row { text-transform: none; letter-spacing: 0; color: var(--text); font-size: 14px; font-weight: 500; margin-bottom: 0; display: flex; }

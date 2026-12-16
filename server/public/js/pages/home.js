@@ -54,7 +54,7 @@ function LibraryCard({ source, covers }) {
     <div class="fan">${(covers.length ? covers : [{}, {}, {}]).slice(0, 3).map((c, i) => html`<${Cover} key=${i} src=${c.thumbUrl} title=${c.title || source.name} author="" />`)}</div>
     <div style="min-width:0">
       <h3>${source.name}</h3>
-      <div class="type">${{ 'calibre-web': 'Calibre-Web', calibre: 'Calibre', komga: 'Komga', kavita: 'Kavita' }[source.type] || 'OPDS catalog'}</div>
+      <div class="type">${{ 'calibre-web': 'Calibre-Web', calibre: 'Calibre', komga: 'Komga', kavita: 'Kavita', audiobookshelf: 'Audiobookshelf' }[source.type] || 'OPDS catalog'}</div>
       ${source.error ? html`<div class="error" style="margin-top:10px;font-size:12.5px;padding:8px 10px">${source.error}</div>`
         : html`<div class="chips">${source.shortcuts.slice(0, 5).map(s => html`<span class="chip" onClick=${e => { e.preventDefault(); e.stopPropagation(); navigate(`/library/${source.id}?url=${encodeURIComponent(s.href)}`); }}>${s.title}</span>`)}</div>`}
     </div>

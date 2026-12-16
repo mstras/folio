@@ -66,7 +66,7 @@ export function ComicReader({ book }) {
       <button class="icon-btn" onClick=${() => setPanel('grid')} aria-label="All pages" title="All pages">${Icon.layers()}</button>
       <div class="r-title"><b>${book.title}</b><small>${book.authors}</small></div>
       <div class="seg" style="background:transparent">${[['page', 'Page'], ['width', 'Width'], ['height', 'Height']].map(([v, l]) => html`<button class=${p.comicFit === v ? 'on' : ''} onClick=${() => set({ comicFit: v })}>${l}</button>`)}</div>
-      <button class=${'btn sm' + (rtl ? ' primary' : '')} style="margin-left:6px" onClick=${() => set({ comicDir: rtl ? 'ltr' : 'rtl' })} title="Reading direction">${rtl ? 'Right → left' : 'Left → right'}</button>
+      <button class=${'r-toggle' + (rtl ? ' on' : '')} onClick=${() => set({ comicDir: rtl ? 'ltr' : 'rtl' })} aria-pressed=${rtl} title="Reading direction">${rtl ? 'Right → left' : 'Left → right'}</button>
     </div>
     <div class="r-bar bottom"><div class="r-slider"><span>Page ${last + 1}</span>
       <input type="range" min="0" max=${pages.length - 1} value=${page} dir=${rtl ? 'rtl' : 'ltr'} style=${{ '--fill': `${(page / Math.max(1, pages.length - 1)) * 100}%` }} onChange=${e => setPage(Number(e.target.value))} />

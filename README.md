@@ -28,17 +28,22 @@ A self-hosted reading app for your OPDS libraries (Calibre-Web, Calibre, Komga, 
 | Reader | Story so far |
 |---|---|
 | ![EPUB reader, paper theme](docs/screenshots/reader.png) | ![Spoiler-free recap of the story so far](docs/screenshots/story-so-far.png) |
-| **Appearance** | **Recently added** |
-| ![Night theme with the appearance panel](docs/screenshots/reader-night-appearance.png) | ![Recently added from every library](docs/screenshots/recently-added.png) |
-
-![Reading stats: daily goal, streak, yearly goal, week and calendar](docs/screenshots/stats.png)
+| **Characters in this series** | **Dictionary lookup** |
+| ![Characters met so far across the series](docs/screenshots/characters.png) | ![Tap-to-define popup](docs/screenshots/define.png) |
+| **Appearance and presets** | **Paper texture and line guide** |
+| ![Night theme with presets in the appearance panel](docs/screenshots/reader-night-appearance.png) | ![Sepia paper texture with the reading line guide](docs/screenshots/reader-texture-guide.png) |
+| **Comics and manga** | **Bookshelf view** |
+| ![Comic reader with two-page spreads](docs/screenshots/comic.png) | ![Library as a bookshelf of spines](docs/screenshots/bookshelf.png) |
+| **My books** | **Stats** |
+| ![Reading, finished and archived books](docs/screenshots/my-books.png) | ![Daily goal, streak, yearly goal, week and calendar](docs/screenshots/stats.png) |
 
 On a phone (installable as a PWA):
 
 <p>
-  <img src="docs/screenshots/mobile-home.png" width="260" alt="Home on mobile" />
-  <img src="docs/screenshots/mobile-library.png" width="260" alt="Library shortcuts on mobile" />
-  <img src="docs/screenshots/mobile-reader.png" width="260" alt="Reader on mobile" />
+  <img src="docs/screenshots/mobile-home.png" width="200" alt="Home on mobile" />
+  <img src="docs/screenshots/mobile-shelf.png" width="200" alt="Bookshelf on mobile" />
+  <img src="docs/screenshots/mobile-comic.png" width="200" alt="Comic reader on mobile" />
+  <img src="docs/screenshots/mobile-audiobook.png" width="200" alt="Audiobookshelf audiobook player on mobile" />
 </p>
 
 <sub>Screenshots use a demo library with placeholder books.</sub>
