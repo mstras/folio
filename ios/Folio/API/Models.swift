@@ -45,6 +45,7 @@ struct Entry: Codable, Identifiable, Hashable {
     var finished: Bool?
     var opened: Bool?
     var sourceName: String?
+    var absId: String?
 
     var isBook: Bool { kind == "book" }
     var authorLine: String { (authors ?? []).joined(separator: ", ") }
@@ -147,6 +148,32 @@ struct ServerSettings: Codable {
     var recapMode: String
     var recapMinBreakHours: Double
     var aiReady: Bool?
+    var recapMinPercent: Double?
+    var ai: AISettings?
+}
+
+/// AI provider settings. Keys come back masked ("••••••") when set; send the mask back to keep them.
+struct AISettings: Codable, Hashable {
+    var provider: String = ""
+    var geminiKey: String = ""
+    var geminiModel: String = "gemini-3.5-flash-lite"
+    var ollamaUrl: String = ""
+    var ollamaModel: String = "llama3.1:8b"
+    var openaiBase: String = "https://api.openai.com/v1"
+    var openaiKey: String = ""
+    var openaiModel: String = "gpt-4o-mini"
+
+    init(provider: String = "", geminiKey: String = "", geminiModel: String = "gemini-3.5-flash-lite", ollamaUrl: String = "", ollamaModel: String = "llama3.1:8b",
+         openaiBase: String = "https://api.openai.com/v1", openaiKey: String = "", openaiModel: String = "gpt-4o-mini") {
+        self.provider = provider; self.geminiKey = geminiKey; self.geminiModel = geminiModel; self.ollamaUrl = ollamaUrl; self.ollamaModel = ollamaModel
+        self.openaiBase = openaiBase; self.openaiKey = openaiKey; self.openaiModel = openaiModel
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func s(_ k: CodingKeys, _ d: String) -> String { ((try? c.decodeIfPresent(String.self, forKey: k)) ?? nil) ?? d }
+        self.init(provider: s(.provider, ""), geminiKey: s(.geminiKey, ""), geminiModel: s(.geminiModel, "gemini-3.5-flash-lite"), ollamaUrl: s(.ollamaUrl, ""),
+                  ollamaModel: s(.ollamaModel, "llama3.1:8b"), openaiBase: s(.openaiBase, "https://api.openai.com/v1"), openaiKey: s(.openaiKey, ""), openaiModel: s(.openaiModel, "gpt-4o-mini"))
+    }
 }
 
 struct Track: Codable, Hashable { let index: Int; let duration: Double; let startOffset: Double; let url: String }

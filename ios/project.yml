@@ -25,6 +25,10 @@ targets:
       path: Folio/Folio.entitlements
       properties:
         com.apple.security.application-groups: [group.com.strasserco.folio]
+        # iCloud Documents, used only when on-device mode syncs with iCloud
+        com.apple.developer.icloud-container-identifiers: [iCloud.com.strasserco.folio]
+        com.apple.developer.ubiquity-container-identifiers: [iCloud.com.strasserco.folio]
+        com.apple.developer.icloud-services: [CloudDocuments]
     info:
       path: Folio/Info.plist
       properties:
@@ -72,8 +76,19 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.strasserco.folio.widgets
         TARGETED_DEVICE_FAMILY: "1,2"
+  FolioTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [FolioTests]
+    dependencies:
+      - target: Folio
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.strasserco.folio.tests
+        GENERATE_INFOPLIST_FILE: YES
 schemes:
   Folio:
     build: { targets: { Folio: all, FolioWidgets: all } }
     run: { config: Debug }
+    test: { config: Debug, targets: [FolioTests] }
     archive: { config: Release }

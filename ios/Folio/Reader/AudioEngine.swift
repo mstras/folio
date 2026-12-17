@@ -55,7 +55,7 @@ import UIKit
         do {
             if book.fromAudiobookshelf {
                 let r: TracksResponse = try await api.send("/api/books/\(book.id)/tracks")
-                let tok = api.token.isEmpty ? "" : "?token=\(api.token)"
+                let tok = api.isLocal || api.token.isEmpty ? "" : "?token=\(api.token)"
                 tracks = r.tracks.map { (api.url($0.url + tok), $0.startOffset, $0.duration) }
             } else {
                 let file = try await api.download(book) { _ in }

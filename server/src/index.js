@@ -25,6 +25,7 @@ const wrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch(e => {
   res.status(e.status || 500).json({ error: e.message });
 });
 const fail = (status, message) => Object.assign(new Error(message), { status });
+const pastTime = (v) => (Number(v) > 0 && Number(v) <= Date.now() ? Number(v) : Date.now());
 
 // ---------- Auth ----------
 const TOKEN = crypto.createHmac('sha256', config.secret).update('folio:' + config.password).digest('hex');
@@ -265,11 +266,13 @@ app.put('/api/books/:id/progress', wrap(async (req, res) => {
   const b = bookRow(req.params.id); if (!b) throw fail(404, 'Book not found');
   const p = req.body || {};
   const percent = Math.min(1, Math.max(0, Number(p.percent) || 0));
+  // Clients may pass the original time (e.g. when the iOS app moves on-device data to a server).
+  const at = Number(p.updatedAt) > 0 && Number(p.updatedAt) <= Date.now() ? Number(p.updatedAt) : Date.now();
   db.prepare(`INSERT INTO progress(book_id, locator, percent, chapter_index, chapter_title, chapter_fraction, updated_at) VALUES (?,?,?,?,?,?,?)
     ON CONFLICT(book_id) DO UPDATE SET locator=excluded.locator, percent=excluded.percent, chapter_index=excluded.chapter_index, chapter_title=excluded.chapter_title, chapter_fraction=excluded.chapter_fraction, updated_at=excluded.updated_at`)
-    .run(b.id, String(p.locator || ''), percent, Number(p.chapterIndex) || 0, String(p.chapterTitle || ''), Number(p.chapterFraction) || 0, Date.now());
-  db.prepare('UPDATE books SET last_opened=? WHERE id=?').run(Date.now(), b.id);
-  if (percent >= 0.995 && !b.finished_at) db.prepare('UPDATE books SET finished_at=? WHERE id=?').run(Date.now(), b.id);
+    .run(b.id, String(p.locator || ''), percent, Number(p.chapterIndex) || 0, String(p.chapterTitle || ''), Number(p.chapterFraction) || 0, at);
+  db.prepare('UPDATE books SET last_opened=? WHERE id=?').run(at, b.id);
+  if (percent >= 0.995 && !b.finished_at) db.prepare('UPDATE books SET finished_at=? WHERE id=?').run(at, b.id);
   if (b.abs_id) {
     const s = getSource(b.source_id);
     const body = b.format === 'audio'
@@ -280,14 +283,14 @@ app.put('/api/books/:id/progress', wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 app.post('/api/books/:id/finished', wrap(async (req, res) => {
-  db.prepare('UPDATE books SET finished_at=? WHERE id=?').run(req.body?.finished === false ? 0 : Date.now(), req.params.id);
+  db.prepare('UPDATE books SET finished_at=? WHERE id=?').run(req.body?.finished === false ? 0 : pastTime(req.body?.at), req.params.id);
   res.json(publicBook(bookRow(req.params.id)));
 }));
 
 // ---------- Archive ----------
 app.post('/api/books/:id/archive', wrap(async (req, res) => {
   const b = bookRow(req.params.id); if (!b) throw fail(404, 'Book not found');
-  db.prepare('UPDATE books SET archived_at=? WHERE id=?').run(req.body?.archived === false ? 0 : Date.now(), b.id);
+  db.prepare('UPDATE books SET archived_at=? WHERE id=?').run(req.body?.archived === false ? 0 : pastTime(req.body?.at), b.id);
   res.json(publicBook(bookRow(b.id)));
 }));
 
@@ -334,7 +337,7 @@ app.get('/api/books/:id/annotations', wrap(async (req, res) => res.json(db.prepa
 app.post('/api/books/:id/annotations', wrap(async (req, res) => {
   const a = req.body || {}; const id = a.id || crypto.randomUUID();
   db.prepare(`INSERT INTO annotations(id, book_id, kind, locator, text, note, color, chapter_title, created_at) VALUES (?,?,?,?,?,?,?,?,?)
-    ON CONFLICT(id) DO UPDATE SET note=excluded.note, color=excluded.color`).run(id, req.params.id, a.kind === 'bookmark' ? 'bookmark' : 'highlight', String(a.locator || ''), String(a.text || ''), String(a.note || ''), a.color || 'yellow', String(a.chapterTitle || ''), Date.now());
+    ON CONFLICT(id) DO UPDATE SET note=excluded.note, color=excluded.color`).run(id, req.params.id, a.kind === 'bookmark' ? 'bookmark' : 'highlight', String(a.locator || ''), String(a.text || ''), String(a.note || ''), a.color || 'yellow', String(a.chapterTitle || ''), pastTime(a.createdAt));
   res.json(db.prepare('SELECT * FROM annotations WHERE id=?').get(id));
 }));
 app.delete('/api/annotations/:id', wrap(async (req, res) => { db.prepare('DELETE FROM annotations WHERE id=?').run(req.params.id); res.json({ ok: true }); }));

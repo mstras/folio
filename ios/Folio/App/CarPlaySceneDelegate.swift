@@ -21,10 +21,9 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     }
 
     @MainActor private func reload(_ template: CPListTemplate) async {
-        guard let s = UserDefaults.standard.string(forKey: "serverURL"), let url = URL(string: s) else {
-            template.updateSections([CPListSection(items: [CPListItem(text: "Open Folio on your iPhone to sign in", detailText: nil)])]); return
+        guard let api = APIClient.current() else {
+            template.updateSections([CPListSection(items: [CPListItem(text: "Open Folio on your iPhone to set it up", detailText: nil)])]); return
         }
-        let api = APIClient(base: url, token: Keychain.get("token") ?? "")
         let reading: [Book] = (try? await api.send("/api/books?status=reading")) ?? []
         let recent: RecentResponse? = try? await api.send("/api/recent?limit=40")
         let listening = reading.filter { $0.format == "audio" }

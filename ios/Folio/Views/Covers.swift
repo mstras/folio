@@ -9,8 +9,7 @@ import SwiftUI
         if let i = cache.object(forKey: path as NSString) { return i }
         if let t = inflight[path] { return await t.value }
         let t = Task<UIImage?, Never> {
-            guard let (data, res) = try? await api.session.data(for: api.authorized(api.url(path))),
-                  (res as? HTTPURLResponse)?.statusCode == 200, let img = UIImage(data: data) else { return nil }
+            guard let data = try? await api.data(path), let img = UIImage(data: data) else { return nil }
             return await img.byPreparingForDisplay() ?? img
         }
         inflight[path] = t

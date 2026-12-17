@@ -6,6 +6,9 @@ struct SettingsView: View {
     @AppStorage("liveActivities") private var liveActivities = true
     @State private var settings: ServerSettings?
     @State private var editing: SourceDraft?
+    @State private var moving = false
+    @State private var iCloud = UserDefaults.standard.string(forKey: CloudSync.modeKey) == "icloud"
+    @State private var syncing = false
 
     var body: some View {
         Form {
@@ -34,12 +37,40 @@ struct SettingsView: View {
                 Section {
                     Picker("When I open a book", selection: s.recapMode) { Text("Ask me").tag("ask"); Text("Show automatically").tag("auto"); Text("Never").tag("off") }
                     Stepper("Only after a break of \(Int(s.wrappedValue.recapMinBreakHours))h", value: s.recapMinBreakHours, in: 0...72)
-                    LabeledContent("AI provider", value: s.wrappedValue.aiReady == true ? "Ready" : "Not set up (configure on the web)")
-                } header: { Text("Story so far") } footer: { Text("Recaps only use the pages you've already read.") }
+                    NavigationLink {
+                        AIProviderView(ai: s.wrappedValue.ai ?? AISettings()) { ai in await saveAI(ai) }
+                    } label: {
+                        LabeledContent("AI provider", value: s.wrappedValue.aiReady == true ? providerName(s.wrappedValue.ai?.provider) : "Not set up")
+                    }
+                } header: { Text("Story so far") } footer: {
+                    Text("Recaps only use the pages you've already read." + (model.isLocal ? " On this device, Folio calls your AI provider directly with your own key." : ""))
+                }
             }
-            Section("Server") {
-                LabeledContent("Address", value: model.api?.base.host ?? "")
-                Button("Sign out", role: .destructive) { model.signOut() }
+            if model.isLocal {
+                Section {
+                    Toggle("Sync with iCloud", isOn: $iCloud).disabled(!CloudSync.signedIn && !iCloud)
+                        .onChange(of: iCloud) { _, on in Task { await model.setSync(iCloud: on) } }
+                    if iCloud {
+                        Button { syncing = true; Task { await LocalBackend.shared.pullIfNeeded(force: true); await model.refresh(); syncing = false } } label: {
+                            HStack { Text("Sync now"); Spacer(); if syncing { ProgressView() } else if let d = CloudSync.lastSync { Text(d, format: .relative(presentation: .named)).foregroundStyle(.secondary) } }
+                        }
+                    }
+                } header: { Text("Sync") } footer: {
+                    Text(!CloudSync.signedIn ? "Sign in to iCloud in the Settings app to sync between your devices."
+                         : iCloud ? "Progress, highlights, stats, goals and your library list sync through your iCloud account. Library passwords and AI keys sync through iCloud Keychain."
+                         : "Everything stays on this device.")
+                }
+                Section {
+                    Button("Move to a Folio server…") { moving = true }
+                    Button("Change setup", role: .destructive) { model.signOut() }
+                } header: { Text("Folio server") } footer: {
+                    Text("Run Folio on your own server to read in a web browser too. Moving copies your libraries, progress, highlights and stats there; nothing is deleted from this device.")
+                }
+            } else {
+                Section("Server") {
+                    LabeledContent("Address", value: model.api?.base.host ?? "")
+                    Button("Sign out", role: .destructive) { model.signOut() }
+                }
             }
             Section { } footer: { Text("Folio \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")").frame(maxWidth: .infinity) }
         }
@@ -50,6 +81,15 @@ struct SettingsView: View {
         .onChange(of: settings?.recapMode) { save() }
         .onChange(of: settings?.recapMinBreakHours) { save() }
         .sheet(item: $editing) { SourceEditor(draft: $0) }
+        .sheet(isPresented: $moving) { MoveToServerView() }
+    }
+
+    func providerName(_ p: String?) -> String { ["gemini": "Gemini", "ollama": "Ollama", "openai": "OpenAI-compatible"][p ?? ""] ?? "Ready" }
+
+    func saveAI(_ ai: AISettings) async {
+        guard let api = model.api else { return }
+        struct Patch: Encodable { let ai: AISettings }
+        if let s: ServerSettings = try? await api.send("/api/settings", method: "PUT", body: Patch(ai: ai)) { settings = s }
     }
 
     func save() {
@@ -107,5 +147,104 @@ struct SourceEditor: View {
             else { _ = try await api.send("/api/sources", method: "POST", body: draft, as: Source.self) }
             await model.refresh(force: true); dismiss()
         } catch { status = error.localizedDescription }
+    }
+}
+
+/// AI provider for "Story so far", character lists and the dictionary fallback.
+struct AIProviderView: View {
+    @State var ai: AISettings
+    let save: (AISettings) async -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var busy = false
+
+    var body: some View {
+        Form {
+            Picker("Provider", selection: $ai.provider) {
+                Text("None").tag(""); Text("Google Gemini").tag("gemini"); Text("Ollama").tag("ollama"); Text("OpenAI-compatible").tag("openai")
+            }
+            switch ai.provider {
+            case "gemini":
+                Section {
+                    SecureField("API key", text: $ai.geminiKey)
+                    TextField("Model", text: $ai.geminiModel).textInputAutocapitalization(.never).autocorrectionDisabled()
+                } footer: { Text("Get a key at aistudio.google.com. Flash-Lite models cost a fraction of a cent per recap.") }
+            case "ollama":
+                Section {
+                    TextField("http://homeserver:11434", text: $ai.ollamaUrl).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    TextField("Model", text: $ai.ollamaModel).textInputAutocapitalization(.never).autocorrectionDisabled()
+                } footer: { Text("Runs on your own hardware. The phone needs to reach it (same network, or over a VPN).") }
+            case "openai":
+                Section {
+                    TextField("Base URL", text: $ai.openaiBase).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    SecureField("API key", text: $ai.openaiKey)
+                    TextField("Model", text: $ai.openaiModel).textInputAutocapitalization(.never).autocorrectionDisabled()
+                } footer: { Text("Any OpenAI-compatible endpoint: OpenAI, OpenRouter, LM Studio, vLLM…") }
+            default:
+                Section { } footer: { Text("Without a provider, Folio still works; recaps and character lists stay hidden.") }
+            }
+        }
+        .navigationTitle("AI provider")
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button { busy = true; Task { await save(ai); busy = false; dismiss() } } label: { if busy { ProgressView() } else { Text("Save") } }
+            }
+        }
+    }
+}
+
+/// Copies on-device data to a Folio server and switches the app to it.
+struct MoveToServerView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var server = ""
+    @State private var password = ""
+    @State private var status: String?
+    @State private var error: String?
+    @State private var report: AppModel.MigrationReport?
+    @State private var busy = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let report {
+                    Section("Done") {
+                        LabeledContent("Libraries", value: "\(report.libraries)")
+                        LabeledContent("Books", value: "\(report.books)")
+                        LabeledContent("Reading sessions", value: "\(report.sessions)")
+                        LabeledContent("Highlights and bookmarks", value: "\(report.annotations)")
+                    }
+                    if !report.problems.isEmpty { Section("Couldn't copy") { ForEach(report.problems, id: \.self) { Text($0).font(.footnote) } } }
+                } else {
+                    Section {
+                        TextField("folio.example.com", text: $server).textContentType(.URL).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        SecureField("Password (if you set one)", text: $password)
+                    } footer: {
+                        Text("Your libraries (with their passwords), books, progress, highlights, reading history and goals are copied to the server, and Folio switches to it. Libraries the server already has are matched by address.")
+                    }
+                    if let status { Section { HStack { ProgressView(); Text(status).font(.footnote) } } }
+                    if let error { Section { Text(error).font(.footnote).foregroundStyle(.red) } }
+                }
+            }
+            .navigationTitle("Move to a server")
+            .navigationBarTitleDisplayMode(.inline)
+            .interactiveDismissDisabled(busy)
+            .toolbar {
+                if report == nil {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(busy) }
+                    ToolbarItem(placement: .confirmationAction) { Button("Move") { Task { await move() } }.disabled(server.isEmpty || busy) }
+                } else {
+                    ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                }
+            }
+        }
+    }
+
+    func move() async {
+        busy = true; error = nil; status = "Connecting…"
+        defer { busy = false; status = nil }
+        do {
+            let client = try await model.serverClient(server: server, password: password)
+            report = await model.moveToServer(client) { s in status = s }
+        } catch { self.error = error.localizedDescription }
     }
 }
