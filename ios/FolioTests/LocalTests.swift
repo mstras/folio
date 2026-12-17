@@ -178,7 +178,7 @@ final class LocalTests: XCTestCase {
         XCTAssertEqual(reading[0].progress.chapterTitle, "Three Bells")
         XCTAssertFalse(reading[0].recapOffer, "no AI provider configured")
 
-        let today = AppModel.today
+        let today = await AppModel.today
         let _: OK = try await call(be, "POST", "/api/sessions", ["id": "s1", "bookId": book.id, "day": today, "startedAt": 1, "seconds": 1500, "pages": 10, "percentStart": 0.3, "percentEnd": 0.42, "mode": "read"])
         let stats: Stats = try await call(be, "GET", "/api/stats?today=\(today)")
         XCTAssertEqual(stats.today.minutes, 25)

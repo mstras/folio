@@ -21,7 +21,8 @@ A self-hosted reading app for your OPDS libraries (Calibre-Web, Calibre, Komga, 
 - **Stats.** Automatic time tracking, a daily goal, streaks, a reading calendar, a monthly wrap, a yearly goal and achievements.
 - **Widgets (iOS).** *Now reading* and *Reading streak*, including Lock Screen versions, and a **Live Activity** on the Lock Screen and Dynamic Island while you read or listen.
 - **Audiobookshelf.** Browse your Audiobookshelf libraries, stream multi-part audiobooks, read its ebooks, and sync progress both ways. Audiobooks also play in **CarPlay**.
-- **Sync.** Progress, highlights and stats live on your server, so web and iOS stay in step.
+- **Server optional on iPhone and iPad.** Use the iOS app on its own: it talks to your libraries directly and syncs through iCloud. Or connect it to a Folio server to share progress with the web app. You can move from one to the other later.
+- **Sync.** With a server, progress, highlights and stats live on it, so web and iOS stay in step. Without one, iCloud keeps your Apple devices in step.
 
 ## Screenshots
 
@@ -100,7 +101,23 @@ brew install xcodegen
 cd ios && xcodegen generate && open Folio.xcodeproj
 ```
 
-Set your team in **Signing & Capabilities** for both targets. Bundle IDs default to `com.strasserco.folio` / `com.strasserco.folio.widgets` with App Group `group.com.strasserco.folio`. Change them in `project.yml` if needed. On first launch, enter your Folio server address and password.
+Set your team in **Signing & Capabilities** for both targets. Bundle IDs default to `com.strasserco.folio` / `com.strasserco.folio.widgets` with App Group `group.com.strasserco.folio` and iCloud container `iCloud.com.strasserco.folio`. Change them in `project.yml` if needed.
+
+### On this device, or with a server
+
+On first launch you choose how to run the app:
+
+| | **Use on this device** | **Connect to a Folio server** |
+|---|---|---|
+| Libraries | Added in the app; the phone talks to Calibre-Web, Komga, Kavita, Audiobookshelf or any OPDS catalog directly | Managed on the server |
+| Progress, highlights, stats | On the device, optionally synced with **iCloud** | On the server, shared with the web app |
+| Library passwords, AI keys | Keychain (synced with iCloud Keychain when it's on) | On the server |
+| Story so far, characters | The phone calls your AI provider (Gemini, Ollama, OpenAI-compatible) | The server does |
+| Web reader | Not available | Available |
+
+The on-device mode is a Swift port of the server (`ios/Folio/Local/`): the app's screens make the same `/api/...` requests in both modes, and in on-device mode they are answered inside the app. Things that still need a server: the web reader, and CBR comics (CBZ works on the device).
+
+iCloud sync stores one file per device in the app's iCloud container and merges them record by record (newest change wins, deletions included), so two devices can't overwrite each other. In **Settings → Folio server → Move to a Folio server…** you can copy everything (libraries with their passwords, books, progress, finished dates, highlights, reading history and goals) to a server and switch to it. Nothing is deleted from the device.
 
 The iOS EPUB reader runs the same epub.js engine inside WKWebView (bundled, works offline), so pagination and highlights match the web reader. PDFs use PDFKit and read-aloud uses on-device voices. You can download Enhanced or Premium voices in *Settings → Accessibility → Spoken Content*.
 

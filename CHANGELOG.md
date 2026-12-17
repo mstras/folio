@@ -2,6 +2,19 @@
 
 All notable changes to Folio are documented here. Versions follow [Semantic Versioning](https://semver.org/); while Folio is pre-1.0, minor versions may include breaking changes.
 
+## [Unreleased]
+
+### Added
+- **iOS: use Folio without a server.** First launch now offers *Use on this device* or *Connect to a Folio server*. On the device, the app reaches Calibre-Web, Komga, Kavita, Audiobookshelf and OPDS catalogs directly, and does everything the server does (recently added, search, downloads, comics, Audiobookshelf streaming and progress sync, stats, highlights, Story so far, characters, dictionary), except CBR comics and the web reader.
+- **iOS: iCloud sync** for on-device mode. Progress, highlights, reading history, goals and the library list sync between your devices; library passwords and AI keys sync through iCloud Keychain.
+- **iOS: move to a Folio server.** Copies libraries, books, progress, finished and archived dates, highlights, reading sessions and goals to a server, then switches the app to it.
+- **iOS: AI provider settings** in the app (Gemini, Ollama or OpenAI-compatible), for both modes.
+- Server: progress, finished, archive and annotation requests accept the original timestamp, so moved data keeps its dates.
+- iOS unit tests (zip and EPUB reading, OPDS 1 and 2 parsing, sync merging, the on-device API, stats) run in CI.
+
+### Fixed
+- iOS: books opened from Audiobookshelf on iPhone now keep their Audiobookshelf link, so progress syncs back to Audiobookshelf.
+
 ## [0.3.1] - 2026-12-16
 
 ### Fixed
