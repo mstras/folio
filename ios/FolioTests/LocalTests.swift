@@ -28,7 +28,7 @@ final class LocalTests: XCTestCase {
     // MARK: Text helpers
 
     func testStripHtmlAndEntities() {
-        XCTAssertEqual(stripHtml("<p>Fish &amp; chips</p><p>&ldquo;Hi&rdquo;&#x2014;there&#33;</p><script>x()</script>"), "Fish & chips\n\n“Hi”—there!")
+        XCTAssertEqual(stripHtml("<p>Fish &amp; chips</p><p>&ldquo;Hi&rdquo;&#x2014;there&#33;</p><script>x()</script>"), "Fish & chips\n“Hi”—there!", "matches the server's stripHtml")
         XCTAssertEqual(resolveURL("../books/1.epub", base: "https://lib.example.com/opds/new"), "https://lib.example.com/books/1.epub")
         XCTAssertEqual(OPDS.bookId(3, "https://x/1.epub").count, 20)
     }
