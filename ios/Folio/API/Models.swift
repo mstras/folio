@@ -17,7 +17,7 @@ struct Source: Codable, Identifiable, Hashable {
     var color: String?
     var shortcuts: [Shortcut]?
     var error: String?
-    var typeLabel: String { ["calibre-web": "Calibre-Web", "calibre": "Calibre", "komga": "Komga", "kavita": "Kavita"][type] ?? "OPDS catalog" }
+    var typeLabel: String { ["calibre-web": "Calibre-Web", "calibre": "Calibre", "komga": "Komga", "kavita": "Kavita", "audiobookshelf": "Audiobookshelf"][type] ?? "OPDS catalog" }
 }
 
 struct Acquisition: Codable, Hashable { let href: String; let type: String?; let format: String? }
@@ -51,10 +51,10 @@ struct Entry: Codable, Identifiable, Hashable {
     var authorLine: String { (authors ?? []).joined(separator: ", ") }
     var imagePath: String? { [thumbUrl, coverUrl].compactMap { $0 }.first { !$0.isEmpty } }
     var isNew: Bool {
-        guard opened != true, let u = updated, let d = ISO8601DateFormatter().date(from: u) ?? Self.frac.date(from: u) else { return false }
-        return Date().timeIntervalSince(d) < 14 * 86400
+        guard opened != true else { return false }
+        let ms = parseDateMs(updated)
+        return ms > 0 && Date().timeIntervalSince1970 * 1000 - ms < 14 * 86400 * 1000
     }
-    private static let frac: ISO8601DateFormatter = { let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f }()
     var readable: Bool { ["epub", "pdf", "audio", "cbz", "cbr"].contains(format ?? "") }
 }
 

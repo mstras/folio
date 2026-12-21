@@ -3,8 +3,14 @@ import SwiftUI
 /// Image loader that sends the Folio auth token (AsyncImage can't set headers).
 @MainActor final class ImageCache {
     static let shared = ImageCache()
-    private let cache = NSCache<NSString, UIImage>()
+    private let cache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 150
+        c.totalCostLimit = 120 * 1024 * 1024
+        return c
+    }()
     private var inflight: [String: Task<UIImage?, Never>] = [:]
+    func cached(_ path: String) -> UIImage? { cache.object(forKey: path as NSString) }
     func image(_ path: String, api: APIClient) async -> UIImage? {
         if let i = cache.object(forKey: path as NSString) { return i }
         if let t = inflight[path] { return await t.value }
@@ -15,7 +21,10 @@ import SwiftUI
         inflight[path] = t
         let img = await t.value
         inflight[path] = nil
-        if let img { cache.setObject(img, forKey: path as NSString) }
+        if let img {
+            let cost = max(1, Int(img.size.width * img.size.height * img.scale * img.scale * 4))
+            cache.setObject(img, forKey: path as NSString, cost: cost)
+        }
         return img
     }
 }
@@ -68,8 +77,11 @@ struct CoverView: View {
         .clipShape(UnevenRoundedRectangle(topLeadingRadius: 5, bottomLeadingRadius: 5, bottomTrailingRadius: 9, topTrailingRadius: 9, style: .continuous))
         .shadow(color: .black.opacity(0.35), radius: 10, y: 8)
         .task(id: path) {
-            guard let path, !path.isEmpty, let api = model.api else { return }
+            guard let path, !path.isEmpty, let api = model.api else { image = nil; return }
+            if let hit = ImageCache.shared.cached(path) { image = hit; return }
+            image = nil
             let img = await ImageCache.shared.image(path, api: api)
+            guard !Task.isCancelled else { return }
             withAnimation(.easeOut(duration: 0.25)) { image = img }
         }
     }

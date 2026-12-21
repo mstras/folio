@@ -228,4 +228,43 @@ final class LocalTests: XCTestCase {
         XCTAssertEqual(s.days.count, 365)
         XCTAssertEqual(s.totalMinutes, 50)
     }
+
+    func testMalformedZipThrowsInsteadOfCrashing() {
+        XCTAssertThrowsError(try ZipReader(data: Data("not a zip".utf8)))
+        // Valid EOCD signature pointing past end of buffer
+        var bad = Data(count: 22)
+        bad[0] = 0x50; bad[1] = 0x4b; bad[2] = 0x05; bad[3] = 0x06
+        bad[10] = 1 // 1 entry
+        bad[16] = 0xff; bad[17] = 0xff // out-of-range central directory offset
+        XCTAssertThrowsError(try ZipReader(data: bad))
+        XCTAssertThrowsError(try ZipReader.inflate(Data([0x00]), size: -1))
+        XCTAssertThrowsError(try ZipReader.inflate(Data([0x00]), size: ZipReader.maxEntryBytes + 1))
+    }
+
+    func testAudiobookshelfLabelAndSummaryDecoding() {
+        let abs = Source(id: 1, name: "Audio", type: "audiobookshelf", url: "https://abs.example.com")
+        XCTAssertEqual(abs.typeLabel, "Audiobookshelf")
+        let ref = LibraryRef(id: 1, type: "audiobookshelf", url: "https://abs.example.com/abs/", username: "", password: "tok")
+        let item: JSON = [
+            "id": "li_1",
+            "media": [
+                "duration": 3600,
+                "metadata": ["title": "Storm &amp; Tide", "description": "<p>Salt &amp; wind &mdash; a voyage.</p>", "authorName": "Wren Hallam"]
+            ]
+        ]
+        let e = ABS.entry(ref, item)
+        XCTAssertEqual(e.format, "audio")
+        XCTAssertEqual(e.summary, "Salt & wind — a voyage.")
+        XCTAssertEqual(e.cover, "https://abs.example.com/abs/api/items/li_1/cover?width=480")
+    }
+
+    func testStrictSchemeAndHighlightFallback() async {
+        let ref = LibraryRef(id: 1, type: "generic", url: "https://books.example.com/opds", username: "", password: "")
+        XCTAssertThrowsError(try OPDS.request(ref, "httpx://books.example.com/opds"))
+        XCTAssertThrowsError(try OPDS.request(ref, "file:///etc/passwd"))
+        let fallback = await EPUBModel.colorHex(for: "unknown-color")
+        XCTAssertEqual(fallback, "#f2c94c")
+        let empty = await EPUBModel.colorHex(for: "")
+        XCTAssertEqual(empty, "#f2c94c")
+    }
 }

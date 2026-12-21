@@ -95,8 +95,9 @@ actor LocalBackend {
             return try await image(sourceId: Int(q["s"] ?? "") ?? 0, url: q["u"] ?? "")
         }
         if parts.count == 5, parts[1] == "books", parts[3] == "pages" {
-            let f = pagesDir(parts[2]).appendingPathComponent(parts[4].removingPercentEncoding ?? parts[4])
-            guard f.deletingLastPathComponent().lastPathComponent == parts[2], let d = try? Data(contentsOf: f) else { throw LocalError(404, "Page not found") }
+            let dir = pagesDir(parts[2]).standardizedFileURL
+            let f = dir.appendingPathComponent(parts[4].removingPercentEncoding ?? parts[4]).standardizedFileURL
+            guard f.deletingLastPathComponent() == dir, let d = try? Data(contentsOf: f) else { throw LocalError(404, "Page not found") }
             return d
         }
         throw LocalError(404, "Not found")
@@ -182,7 +183,7 @@ actor LocalBackend {
         let existing = id.flatMap { store.source($0) }
         if id != nil && existing == nil { throw LocalError(404, "Library not found") }
         let url = (b["url"] as? String ?? existing?.url ?? "").trimmed
-        guard let u = URL(string: url), u.scheme?.hasPrefix("http") == true, u.host != nil else { throw LocalError(400, "Enter a full OPDS URL, e.g. https://books.example.com/opds") }
+        guard let u = URL(string: url), let scheme = u.scheme?.lowercased(), (scheme == "http" || scheme == "https"), u.host != nil else { throw LocalError(400, "Enter a full OPDS URL, e.g. https://books.example.com/opds") }
         let sid = existing?.id ?? Int.random(in: 1...Int(Int32.max))
         var s = existing ?? LSource(id: sid, name: "", type: "generic", url: url, updatedAt: 0)
         s.name = (b["name"] as? String ?? s.name).trimmed.nilIfEmpty ?? "Library"
@@ -207,7 +208,10 @@ actor LocalBackend {
     }
 
     private func testSource(_ b: JSON) async throws -> JSON {
-        let r = LibraryRef(id: 0, type: b.str("type").nilIfEmpty ?? "generic", url: b.str("url"), username: b.str("username"), password: b.str("password"))
+        let existingId = b.has("id") ? Int(b.num("id")) : nil
+        let rawPw = b.str("password")
+        let pw = (rawPw == "••••••" && existingId != nil) ? SecretStore.get(SecretStore.sourceKey(existingId!)) : rawPw
+        let r = LibraryRef(id: existingId ?? 0, type: b.str("type").nilIfEmpty ?? "generic", url: b.str("url").trimmed, username: b.str("username"), password: pw)
         let root = try await OPDS.fetchFeed(r, r.url)
         return ["ok": true, "title": root.title, "entries": root.entries.count, "recentUrl": OPDS.recentUrl(r, root: root), "search": !(await OPDS.searchTemplate(r, root: root)).isEmpty]
     }
@@ -458,18 +462,28 @@ actor LocalBackend {
         var files = ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).filter { !$0.hasPrefix(".") }.sorted(by: naturalLess)
         if files.isEmpty {
             let file = try await ensureFile(id)
-            let zip = try ZipReader(url: file)
-            let images = zip.entries.filter { e in
-                !e.isDirectory && !e.name.contains("__MACOSX") && !(e.name.split(separator: "/").last ?? "").hasPrefix(".")
-                    && e.name.lowercased().reTest("\\.(jpe?g|png|gif|webp|avif|bmp)$")
-            }.sorted { naturalLess($0.name, $1.name) }
-            try? fm.removeItem(at: dir)
-            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-            for (i, e) in images.enumerated() {
-                let ext = (e.name as NSString).pathExtension.lowercased()
-                try zip.read(e).write(to: dir.appendingPathComponent(String(format: "%04d.%@", i + 1, ext)))
-            }
-            files = ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).filter { !$0.hasPrefix(".") }.sorted(by: naturalLess)
+            files = try await Task.detached(priority: .userInitiated) {
+                let fm = FileManager.default
+                let zip = try ZipReader(url: file)
+                let images = zip.entries.filter { e in
+                    !e.isDirectory && !e.name.contains("__MACOSX") && !(e.name.split(separator: "/").last ?? "").hasPrefix(".")
+                        && e.name.lowercased().reTest("\\.(jpe?g|png|gif|webp|avif|bmp)$")
+                }.sorted { naturalLess($0.name, $1.name) }
+                let tmpDir = dir.deletingLastPathComponent().appendingPathComponent(".tmp-\(UUID().uuidString)", isDirectory: true)
+                try fm.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+                do {
+                    for (i, e) in images.enumerated() {
+                        let ext = (e.name as NSString).pathExtension.lowercased()
+                        try zip.read(e).write(to: tmpDir.appendingPathComponent(String(format: "%04d.%@", i + 1, ext)))
+                    }
+                    try? fm.removeItem(at: dir)
+                    try fm.moveItem(at: tmpDir, to: dir)
+                } catch {
+                    try? fm.removeItem(at: tmpDir)
+                    throw error
+                }
+                return ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).filter { !$0.hasPrefix(".") }.sorted(by: naturalLess)
+            }.value
         }
         mutate { $0.books[id]?.lastOpened = Clock.nowMs; $0.books[id]?.updatedAt = Clock.nowMs }
         return PagesResponse(count: files.count, pages: files.enumerated().map { ComicPage(index: $0.offset, name: $0.element, url: "/api/books/\(id)/pages/\($0.element)") })
@@ -557,18 +571,40 @@ actor LocalBackend {
     // MARK: - iCloud sync
 
     private var lastPull = Date.distantPast
+    private var hasPushedOnce = false
+    private var pullTask: Task<Void, Never>?
     private var pushTask: Task<Void, Never>?
 
     /// Merge other devices' copies, at most every 20 seconds unless forced.
     func pullIfNeeded(force: Bool = false) async {
-        guard sync.enabled, force || Date().timeIntervalSince(lastPull) > 20 else { return }
+        guard sync.enabled else { return }
+        if let existing = pullTask {
+            await existing.value
+            if !force { return }
+        }
+        guard force || Date().timeIntervalSince(lastPull) > 20 else { return }
+        let t = Task {
+            let others = await self.sync.readOthers()
+            if let snapshot = self.finishPull(others, forceWrite: force) {
+                await self.sync.write(snapshot)
+            }
+        }
+        pullTask = t
+        await t.value
+        if pullTask == t { pullTask = nil }
+    }
+
+    private func finishPull(_ others: [LState], forceWrite: Bool) -> LState? {
         lastPull = Date()
-        let others = await sync.readOthers()
         var merged = store.state
         var changed = false
         for o in others { if merged.merge(o) { changed = true } }
         if changed { store.replace(merged); recent = nil }
-        await sync.write(store.state)
+        if changed || forceWrite || !hasPushedOnce {
+            hasPushedOnce = true
+            return store.state
+        }
+        return nil
     }
 
     private func schedulePush() {
@@ -580,7 +616,7 @@ actor LocalBackend {
             await self.push()
         }
     }
-    private func push() async { await sync.write(store.state) }
+    private func push() async { hasPushedOnce = true; await sync.write(store.state) }
 
     /// Everything stored on the device, for moving to a Folio server.
     func snapshot() -> LState { store.state }

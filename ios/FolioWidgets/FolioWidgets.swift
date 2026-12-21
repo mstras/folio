@@ -10,7 +10,8 @@ struct Provider: TimelineProvider {
     func getSnapshot(in context: Context, completion: @escaping (Entry) -> Void) { completion(current(context.isPreview)) }
     func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> Void) {
         // Refresh at midnight so "today" resets; the app also reloads widgets whenever it syncs.
-        let midnight = Calendar.current.startOfDay(for: .now.addingTimeInterval(86400))
+        let cal = Calendar.current
+        let midnight = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: .now)) ?? .now.addingTimeInterval(86400)
         completion(Timeline(entries: [current(false)], policy: .after(midnight)))
     }
     private func current(_ preview: Bool) -> Entry {

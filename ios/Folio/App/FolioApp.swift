@@ -20,8 +20,11 @@ struct FolioApp: App {
             .preferredColorScheme(appearance == "dark" ? .dark : appearance == "light" ? .light : nil)
             .onOpenURL { url in
                 // folio://book/<id> from widgets
-                if url.host == "book", let id = url.pathComponents.dropFirst().first { Task { await model.open(bookId: id) } }
+                if url.scheme == "folio", url.host == "book", let id = url.pathComponents.dropFirst().first, !id.isEmpty {
+                    Task { await model.open(bookId: id) }
+                }
             }
+            .task { LiveActivityManager.shared.cleanupOrphans() }
         }
     }
 }
@@ -39,7 +42,7 @@ struct RootView: View {
             NavigationStack { SettingsView() }.tabItem { Label("Settings", systemImage: "gearshape") }
         }
         .task { await model.refresh() }
-        .onChange(of: phase) { _, p in if p == .active { Task { await model.refresh() } } }
+        .onChange(of: phase) { _, p in if p == .active { Task { await model.refreshIfStale() } } }
         .fullScreenCover(item: $model.openBook, onDismiss: { Task { await model.refresh() } }) { req in
             ReaderContainer(book: req.book, forceRecap: req.forceRecap)
         }

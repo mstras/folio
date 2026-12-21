@@ -22,7 +22,10 @@ struct SettingsView: View {
                         }
                     }
                 }
-                .onDelete { idx in Task { for i in idx { _ = try? await model.api?.send("/api/sources/\(model.sources[i].id)", method: "DELETE", as: OK.self) }; await model.refresh() } }
+                .onDelete { idx in
+                    let ids = idx.compactMap { model.sources.indices.contains($0) ? model.sources[$0].id : nil }
+                    Task { for id in ids { _ = try? await model.api?.send("/api/sources/\(id)", method: "DELETE", as: OK.self) }; await model.refresh() }
+                }
                 Button { editing = SourceDraft() } label: { Label("Add library", systemImage: "plus") }
             }
             Section("Appearance") {
@@ -72,14 +75,18 @@ struct SettingsView: View {
                     Button("Sign out", role: .destructive) { model.signOut() }
                 }
             }
-            Section { } footer: { Text("Folio \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")").frame(maxWidth: .infinity) }
+            Section { } footer: {
+                let ver = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+                let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+                Text(build.isEmpty ? "Folio \(ver)" : "Folio \(ver) (\(build))").frame(maxWidth: .infinity)
+            }
         }
         .navigationTitle("Settings")
         .task { settings = try? await model.api?.send("/api/settings") }
-        .onChange(of: settings?.dailyGoalMinutes) { save() }
-        .onChange(of: settings?.yearlyGoalBooks) { save() }
-        .onChange(of: settings?.recapMode) { save() }
-        .onChange(of: settings?.recapMinBreakHours) { save() }
+        .onChange(of: settings?.dailyGoalMinutes) { old, new in if old != nil && old != new { save() } }
+        .onChange(of: settings?.yearlyGoalBooks) { old, new in if old != nil && old != new { save() } }
+        .onChange(of: settings?.recapMode) { old, new in if old != nil && old != new { save() } }
+        .onChange(of: settings?.recapMinBreakHours) { old, new in if old != nil && old != new { save() } }
         .sheet(item: $editing) { SourceEditor(draft: $0) }
         .sheet(isPresented: $moving) { MoveToServerView() }
     }
@@ -113,7 +120,10 @@ struct SourceEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State var draft: SourceDraft
     @State private var status: String?
+    @State private var statusOK = false
     @State private var busy = false
+    private var trimmedURL: String { draft.url.trimmingCharacters(in: .whitespacesAndNewlines) }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -130,23 +140,41 @@ struct SourceEditor: View {
                         SecureField(draft.type == "komga" ? "Password or API key" : "Password", text: $draft.password)
                     }
                 } footer: { Text(draft.type == "audiobookshelf" ? "Your Audiobookshelf address, and an API token from Settings → Users → your user." : draft.type == "kavita" ? "Paste the OPDS URL from Kavita → Settings → Account; it already includes your API key." : draft.type == "komga" ? "Usually https://komga.example.com/opds/v1.2/catalog" : "Usually https://books.example.com/opds") }
-                if let status { Section { Text(status).font(.footnote) } }
+                Section {
+                    Button { Task { await test() } } label: {
+                        HStack { Text("Test connection"); Spacer(); if busy { ProgressView() } }
+                    }.disabled(trimmedURL.isEmpty || busy)
+                }
+                if let status { Section { Text(status).font(.footnote).foregroundStyle(statusOK ? .green : .red) } }
             }
             .navigationTitle(draft.sourceId == nil ? "Add library" : "Edit library")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Save") { Task { await save() } }.disabled(draft.url.isEmpty || busy) }
+                ToolbarItem(placement: .confirmationAction) { Button("Save") { Task { await save() } }.disabled(trimmedURL.isEmpty || busy) }
             }
         }
     }
+    func test() async {
+        guard let api = model.api else { return }
+        busy = true; status = nil; defer { busy = false }
+        struct Req: Encodable { let id: Int?; let name, type, url, username, password: String }
+        struct Res: Decodable { let title: String?; let entries: Int? }
+        do {
+            let r: Res = try await api.send("/api/sources/test", method: "POST", body: Req(id: draft.sourceId, name: draft.name, type: draft.type, url: trimmedURL, username: draft.username, password: draft.password))
+            statusOK = true
+            let label = (r.title?.isEmpty == false ? r.title : nil) ?? "Connected"
+            status = "\(label) (\(r.entries ?? 0) entries)"
+        } catch { statusOK = false; status = error.localizedDescription }
+    }
     func save() async {
         guard let api = model.api else { return }
-        busy = true; defer { busy = false }
+        busy = true; status = nil; defer { busy = false }
+        var body = draft; body.url = trimmedURL
         do {
-            if let id = draft.sourceId { _ = try await api.send("/api/sources/\(id)", method: "PUT", body: draft, as: Source.self) }
-            else { _ = try await api.send("/api/sources", method: "POST", body: draft, as: Source.self) }
+            if let id = draft.sourceId { _ = try await api.send("/api/sources/\(id)", method: "PUT", body: body, as: Source.self) }
+            else { _ = try await api.send("/api/sources", method: "POST", body: body, as: Source.self) }
             await model.refresh(force: true); dismiss()
-        } catch { status = error.localizedDescription }
+        } catch { statusOK = false; status = error.localizedDescription }
     }
 }
 

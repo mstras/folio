@@ -186,7 +186,10 @@ struct HeroCard: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(Theme.line))
-        .task(id: book.coverUrl) { if let api = model.api, !book.coverUrl.isEmpty { bg = await ImageCache.shared.image(book.coverUrl, api: api) } }
+        .task(id: book.coverUrl) {
+            guard let api = model.api, !book.coverUrl.isEmpty else { bg = nil; return }
+            bg = await ImageCache.shared.image(book.coverUrl, api: api)
+        }
     }
 }
 

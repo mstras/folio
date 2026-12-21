@@ -26,6 +26,11 @@ import UIKit
     private var trackIndex = 0
     private var observer: Any?
     private var endObserver: NSObjectProtocol?
+    private var failObserver: NSObjectProtocol?
+    private var interruptionObserver: NSObjectProtocol?
+    private var routeObserver: NSObjectProtocol?
+    private var itemStatusObserver: NSKeyValueObservation?
+    private var resumeAfterInterruption = false
     private var lastSave = Date.distantPast
     private var artwork: UIImage?
 
@@ -33,8 +38,30 @@ import UIKit
         observer = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] t in
             MainActor.assumeIsolated { self?.tick(t.seconds) }
         }
-        endObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.trackEnded() }
+        endObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: nil, queue: .main) { [weak self] note in
+            MainActor.assumeIsolated {
+                guard let self, note.object as? AVPlayerItem === self.player.currentItem else { return }
+                self.trackEnded()
+            }
+        }
+        failObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: nil, queue: .main) { [weak self] note in
+            let err = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
+            MainActor.assumeIsolated {
+                guard let self, note.object as? AVPlayerItem === self.player.currentItem else { return }
+                self.handlePlaybackFailure(err)
+            }
+        }
+        interruptionObserver = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+            let typeVal = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            let optVal = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt
+            MainActor.assumeIsolated { self?.handleInterruption(typeValue: typeVal, optionValue: optVal) }
+        }
+        routeObserver = NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
+            let reasonVal = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+            MainActor.assumeIsolated {
+                guard let self, let raw = reasonVal, AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable, self.playing else { return }
+                self.pause()
+            }
         }
         let rc = MPRemoteCommandCenter.shared()
         rc.playCommand.addTarget { [weak self] _ in self?.play(); return .success }
@@ -46,22 +73,61 @@ import UIKit
         rc.changePlaybackPositionCommand.addTarget { [weak self] e in self?.seek((e as? MPChangePlaybackPositionCommandEvent)?.positionTime ?? 0); return .success }
     }
 
+    private func handleInterruption(typeValue: UInt?, optionValue: UInt?) {
+        guard let raw = typeValue, let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+        switch type {
+        case .began:
+            resumeAfterInterruption = playing
+            if playing { pause() }
+        case .ended:
+            let shouldResume = optionValue.map { AVAudioSession.InterruptionOptions(rawValue: $0).contains(.shouldResume) } ?? false
+            if resumeAfterInterruption && shouldResume { play() }
+            resumeAfterInterruption = false
+        @unknown default: break
+        }
+    }
+
+    private func handlePlaybackFailure(_ err: Error?) {
+        playing = false
+        session?.playing = false
+        error = err?.localizedDescription ?? "Audio playback failed."
+        LiveActivityManager.shared.update(playing: false, force: true)
+        updateNowPlaying()
+    }
+
+    private func replaceItem(with url: URL) {
+        let item = AVPlayerItem(url: url)
+        itemStatusObserver = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
+            guard observed.status == .failed else { return }
+            let failedId = ObjectIdentifier(observed)
+            let err = observed.error
+            Task { @MainActor [weak self] in
+                guard let self, let cur = self.player.currentItem, ObjectIdentifier(cur) == failedId else { return }
+                self.handlePlaybackFailure(err)
+            }
+        }
+        player.replaceCurrentItem(with: item)
+    }
+
     /// Loads a book (no-op if it's already loaded) and optionally starts playing.
     func load(_ book: Book, api: APIClient, autoplay: Bool = false) async {
         if self.book?.id == book.id { if autoplay { play() }; return }
         saveProgress()
         session?.stop()
-        self.api = api; self.book = book; loading = true; error = nil; time = 0; duration = 0; tracks = []
+        self.api = api; self.book = book; loading = true; error = nil; time = 0; duration = 0; tracks = []; trackIndex = 0
         do {
             if book.fromAudiobookshelf {
                 let r: TracksResponse = try await api.send("/api/books/\(book.id)/tracks")
-                let tok = api.isLocal || api.token.isEmpty ? "" : "?token=\(api.token)"
-                tracks = r.tracks.map { (api.url($0.url + tok), $0.startOffset, $0.duration) }
+                tracks = r.tracks.map { t in
+                    let tok = api.isLocal || api.token.isEmpty ? "" : (t.url.contains("?") ? "&" : "?") + "token=\(queryEncode(api.token))"
+                    return (api.url(t.url + tok), t.startOffset, t.duration)
+                }
             } else {
                 let file = try await api.download(book) { _ in }
                 let d = try await AVURLAsset(url: file).load(.duration).seconds
                 tracks = [(file, 0, d.isFinite ? d : 0)]
             }
+            guard !tracks.isEmpty else { throw APIError.server("No playable audio tracks were found.") }
             duration = tracks.reduce(0) { $0 + $1.duration }
             let start = max(0, (Double(book.progress.locator) ?? 0) - 5)
             setTrack(for: start)
@@ -79,14 +145,15 @@ import UIKit
         let i = tracks.lastIndex { $0.start <= global } ?? 0
         if i != trackIndex || player.currentItem == nil {
             trackIndex = i
-            player.replaceCurrentItem(with: AVPlayerItem(url: tracks[i].url))
+            replaceItem(with: tracks[i].url)
         }
         player.seek(to: CMTime(seconds: max(0, global - tracks[i].start), preferredTimescale: 600))
         time = global
     }
 
     func play() {
-        guard book != nil else { return }
+        guard book != nil, !tracks.isEmpty else { return }
+        error = nil
         try? AVAudioSession.sharedInstance().setActive(true)
         player.playImmediately(atRate: rate); playing = true; session?.playing = true
         LiveActivityManager.shared.update(playing: true, force: true); updateNowPlaying()
@@ -103,13 +170,21 @@ import UIKit
     func detachFromScreen() { if !carPlayConnected { pause() } }
 
     private func tick(_ seconds: Double) {
-        guard !tracks.isEmpty, seconds.isFinite else { return }
+        guard tracks.indices.contains(trackIndex), seconds.isFinite else { return }
         time = tracks[trackIndex].start + seconds
         if playing, Date().timeIntervalSince(lastSave) > 15 { saveProgress() }
     }
     private func trackEnded() {
-        if trackIndex < tracks.count - 1 { trackIndex += 1; player.replaceCurrentItem(with: AVPlayerItem(url: tracks[trackIndex].url)); player.playImmediately(atRate: rate) }
-        else { playing = false; saveProgress(force: true) }
+        if trackIndex < tracks.count - 1 {
+            trackIndex += 1
+            replaceItem(with: tracks[trackIndex].url)
+            player.playImmediately(atRate: rate)
+        } else {
+            playing = false; session?.playing = false; time = duration
+            saveProgress(force: true)
+            LiveActivityManager.shared.update(percent: 1, playing: false, force: true)
+            updateNowPlaying()
+        }
     }
 
     func saveProgress(force: Bool = false) {
@@ -120,7 +195,7 @@ import UIKit
         struct P: Encodable { let locator: String; let percent: Double; let duration: Double }
         let body = P(locator: String(time), percent: pct, duration: duration)
         Task { _ = try? await api.send("/api/books/\(book.id)/progress", method: "PUT", body: body, as: OK.self) }
-        let left = Int((duration - time) / 60)
+        let left = Int(max(0, duration - time) / 60)
         LiveActivityManager.shared.update(percent: pct, detail: left >= 60 ? "\(left / 60)h \(left % 60)m left" : "\(left)m left")
     }
 

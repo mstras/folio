@@ -31,7 +31,7 @@ export async function absFeed(s, url) {
     return { title: 'Audiobookshelf', entries, groups: [], links: { newest: recent, search: '' }, libraries: libraries || [] };
   }
   const page = Number(u.searchParams.get('page') || 0); const limit = Number(u.searchParams.get('limit') || 50);
-  const data = await json(s, u.pathname + u.search);
+  const data = await (await sourceFetch(s, url)).json();
   const entries = (data.results || []).filter(it => it.mediaType !== 'podcast').map(it => itemEntry(s, it));
   const next = (page + 1) * limit < (data.total || 0) ? (u.searchParams.set('page', page + 1), u.href) : '';
   return { title: '', entries, groups: [], links: { next } };
@@ -57,7 +57,7 @@ export async function absTracks(s, itemId) {
 export async function absGetProgress(s, itemId) {
   try { return await json(s, `/api/me/progress/${itemId}`); } catch { return null; }
 }
-export async function absSetProgress(s, itemId, { currentTime, duration, progress, isFinished }) {
-  await sourceFetch(s, `${base(s)}/api/me/progress/${itemId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ currentTime, duration, progress, isFinished }) });
+export async function absSetProgress(s, itemId, body) {
+  await sourceFetch(s, `${base(s)}/api/me/progress/${itemId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 }
 export const absStreamUrl = (s, contentUrl) => base(s) + contentUrl;

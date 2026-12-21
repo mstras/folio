@@ -7,8 +7,10 @@ struct AudioPlayerView: View {
     @ObservedObject private var engine = AudioEngine.shared
     @State private var sleepMinutes: Int?
     @State private var sleepTask: Task<Void, Never>?
+    @State private var scrubTime: Double?
 
     var body: some View {
+        let shownTime = scrubTime ?? engine.time
         VStack(spacing: 24) {
             HStack { Button { dismiss() } label: { Image(systemName: "chevron.down").font(.title3).frame(width: 44, height: 44) }.accessibilityLabel("Close"); Spacer() }
             Spacer(minLength: 0)
@@ -18,10 +20,12 @@ struct AudioPlayerView: View {
                 Text(book.authors).foregroundStyle(.secondary)
                 if book.fromAudiobookshelf { Text("Progress syncs with Audiobookshelf").font(.caption).foregroundStyle(.tertiary) }
             }
-            if let e = engine.error { Text(e).font(.footnote).foregroundStyle(.red) }
+            if let e = engine.error { Text(e).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center) }
             VStack(spacing: 4) {
-                Slider(value: Binding(get: { engine.time }, set: { engine.seek($0) }), in: 0...max(engine.duration, 1))
-                HStack { Text(fmt(engine.time)); Spacer(); Text("-" + fmt(engine.duration - engine.time)) }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                Slider(value: Binding(get: { shownTime }, set: { scrubTime = $0 }), in: 0...max(engine.duration, 1)) { editing in
+                    if !editing, let t = scrubTime { engine.seek(t); scrubTime = nil }
+                }.disabled(engine.duration <= 0)
+                HStack { Text(fmt(shownTime)); Spacer(); Text("-" + fmt(engine.duration - shownTime)) }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
             HStack(spacing: 36) {
                 Button { engine.skip(-30) } label: { Image(systemName: "gobackward.30").font(.title) }.accessibilityLabel("Back 30 seconds")
@@ -48,7 +52,7 @@ struct AudioPlayerView: View {
             await engine.load(book, api: api)
             LiveActivityManager.shared.start(book: book, percent: book.progress.percent, detail: "Listening", minutesToday: app.stats?.today.minutes ?? 0, goal: app.stats?.today.goal ?? 20, playing: engine.playing)
         }
-        .onDisappear { engine.saveProgress(force: true); engine.detachFromScreen(); if !engine.carPlayConnected { LiveActivityManager.shared.end() } }
+        .onDisappear { sleepTask?.cancel(); engine.saveProgress(force: true); engine.detachFromScreen(); if !engine.carPlayConnected { LiveActivityManager.shared.end() } }
     }
     private func setSleep(_ m: Int?) {
         sleepTask?.cancel(); sleepMinutes = m

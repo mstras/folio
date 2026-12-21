@@ -240,6 +240,7 @@ struct RecapSheet: View {
                     if j.status != "running" { break }
                     try await Task.sleep(for: .seconds(1.5))
                 }
+            } catch is CancellationError {
             } catch { self.error = error.localizedDescription }
         }
     }
@@ -296,17 +297,29 @@ struct DownloadGate<Content: View>: View {
     @State private var file: URL?
     @State private var progress = 0.0
     @State private var error: String?
+    @State private var attempt = 0
     var body: some View {
         if let file { content(file) } else {
             VStack(spacing: 16) {
                 CoverView(path: book.coverUrl, title: book.title, author: book.authors).frame(width: 130)
-                if let error { Text(error).foregroundStyle(.red).multilineTextAlignment(.center); Button("Close") { dismiss() } }
-                else { ProgressView(value: progress).frame(width: 180).tint(Theme.accent); Text(progress > 0 ? "Downloading… \(Int(progress * 100))%" : "Opening…").font(.footnote).foregroundStyle(.secondary) }
+                if let error {
+                    Text(error).foregroundStyle(.red).multilineTextAlignment(.center)
+                    HStack(spacing: 14) {
+                        Button("Close") { dismiss() }
+                        Button("Try again") { self.error = nil; progress = 0; attempt += 1 }.buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(.black)
+                    }
+                } else {
+                    ProgressView(value: progress).frame(width: 180).tint(Theme.accent)
+                    Text(progress > 0 ? "Downloading… \(Int(progress * 100))%" : "Opening…").font(.footnote).foregroundStyle(.secondary)
+                    Button("Cancel") { dismiss() }.font(.footnote).foregroundStyle(.secondary).padding(.top, 4)
+                }
             }
             .padding(40).frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.background)
-            .task {
+            .task(id: attempt) {
                 guard let api = model.api else { return }
-                do { file = try await api.download(book) { p in Task { @MainActor in progress = p } } } catch { self.error = error.localizedDescription }
+                do { file = try await api.download(book) { p in Task { @MainActor in progress = p } } }
+                catch is CancellationError {}
+                catch { self.error = error.localizedDescription }
             }
         }
     }
@@ -354,6 +367,7 @@ struct CharactersSheet: View {
                     if j.status != "running" { break }
                     try await Task.sleep(for: .seconds(1.5))
                 }
+            } catch is CancellationError {
             } catch { self.error = error.localizedDescription }
         }
     }

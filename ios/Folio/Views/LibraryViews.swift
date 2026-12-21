@@ -232,8 +232,13 @@ struct BookDetailSheet: View {
                     Button {
                         busy = true; error = nil
                         Task {
-                            do { dismiss(); try await Task.sleep(for: .milliseconds(350)); try await model.open(entry: entry) }
-                            catch { self.error = error.localizedDescription }
+                            do {
+                                if let book = try await model.prepare(entry: entry) {
+                                    dismiss()
+                                    try? await Task.sleep(for: .milliseconds(350))
+                                    model.openBook = .init(book: book)
+                                }
+                            } catch { self.error = error.localizedDescription }
                             busy = false
                         }
                     } label: {
@@ -243,9 +248,12 @@ struct BookDetailSheet: View {
                 } else {
                     Text("This format isn't supported yet.").foregroundStyle(.secondary)
                 }
-                let formats = Array(Set((entry.acquisitions ?? []).compactMap(\.format))).sorted()
-                if !formats.isEmpty || !(entry.categories ?? []).isEmpty {
-                    HStack { ForEach(formats + (entry.categories ?? []).prefix(3), id: \.self) { Text($0.count <= 5 ? $0.uppercased() : $0).font(.caption.weight(.medium)).padding(.horizontal, 10).padding(.vertical, 5).background(Theme.card, in: Capsule()) } }
+                let formats = Array(Set((entry.acquisitions ?? []).compactMap(\.format).filter { !$0.isEmpty })).sorted()
+                let tags = formats + (entry.categories ?? []).prefix(3).filter { !formats.contains($0) }
+                if !tags.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack { ForEach(tags, id: \.self) { Text($0.count <= 5 ? $0.uppercased() : $0).font(.caption.weight(.medium)).padding(.horizontal, 10).padding(.vertical, 5).background(Theme.card, in: Capsule()) } }
+                    }
                 }
                 if let s = entry.summary, !s.isEmpty { Text(s).foregroundStyle(.secondary).lineSpacing(4).frame(maxWidth: .infinity, alignment: .leading) }
             }.padding(24)

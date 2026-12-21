@@ -64,11 +64,14 @@ final class AppModel {
         await refresh()
     }
 
+    private var lastRefresh = Date.distantPast
+    private var lastWidgetCoverKey: String?
+
     func signOut() {
         UserDefaults.standard.removeObject(forKey: "serverURL"); UserDefaults.standard.removeObject(forKey: "mode"); Keychain.delete("token")
         api = nil; clear()
     }
-    private func clear() { sources = []; recent = []; reading = []; stats = nil; error = nil }
+    private func clear() { sources = []; recent = []; recentErrors = []; reading = []; stats = nil; error = nil; openBook = nil; lastRefresh = .distantPast; lastWidgetCoverKey = nil }
 
     func setSync(iCloud: Bool) async {
         UserDefaults.standard.set(iCloud ? "icloud" : "off", forKey: CloudSync.modeKey)
@@ -77,9 +80,15 @@ final class AppModel {
 
     // MARK: - Data
 
+    func refreshIfStale() async {
+        guard openBook == nil, !loading, Date().timeIntervalSince(lastRefresh) > 30 else { return }
+        await refresh()
+    }
+
     func refresh(force: Bool = false) async {
         guard let api else { return }
         loading = true; defer { loading = false }
+        lastRefresh = Date()
         async let s: [Source] = api.send("/api/sources")
         async let r: RecentResponse = api.send("/api/recent?limit=40\(force ? "&refresh=1" : "")")
         async let b: [Book] = api.send("/api/books?status=reading")
@@ -93,18 +102,25 @@ final class AppModel {
 
     func handle(_ e: Error) {
         if case APIError.unauthorized = e { signOut(); return }
-        if (e as? URLError)?.code == .cancelled { return }
+        if e is CancellationError || (e as? URLError)?.code == .cancelled { return }
         error = e.localizedDescription
     }
 
-    static var today: String { let f = DateFormatter(); f.calendar = .init(identifier: .gregorian); f.locale = .init(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"; return f.string(from: .now) }
+    private static let dayFormatter: DateFormatter = {
+        let f = DateFormatter(); f.calendar = .init(identifier: .gregorian); f.locale = .init(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"; return f
+    }()
+    static var today: String { dayFormatter.string(from: .now) }
+
+    /// Registers an OPDS entry on the backend and returns the Book ready to open.
+    func prepare(entry: Entry) async throws -> Book? {
+        guard let api, let sid = entry.sourceId else { return nil }
+        struct Body: Encodable { let sourceId: Int; let entry: Entry }
+        return try await api.send("/api/books", method: "POST", body: Body(sourceId: sid, entry: entry))
+    }
 
     /// Registers an OPDS entry and opens it in the reader.
     func open(entry: Entry) async throws {
-        guard let api, let sid = entry.sourceId else { return }
-        struct Body: Encodable { let sourceId: Int; let entry: Entry }
-        let book: Book = try await api.send("/api/books", method: "POST", body: Body(sourceId: sid, entry: entry))
-        openBook = OpenRequest(book: book)
+        if let book = try await prepare(entry: entry) { openBook = OpenRequest(book: book) }
     }
     func open(bookId: String, recap: Bool = false) async {
         guard let api else { return }
@@ -116,11 +132,19 @@ final class AppModel {
         var snap = WidgetSnapshot(bookId: cur?.id, title: cur?.title, author: cur?.authors, percent: cur?.progress.percent ?? 0, chapter: cur?.progress.chapterTitle,
                                   streak: stats?.streak.current ?? 0, todayMinutes: stats?.today.minutes ?? 0, goalMinutes: stats?.today.goal ?? 20, updated: .now)
         if let cur, let api, !cur.coverUrl.isEmpty, let dest = WidgetSnapshot.coverURL {
-            if let data = try? await api.data(cur.coverUrl), let img = UIImage(data: data),
-               let jpg = img.preparingThumbnail(of: CGSize(width: 300, height: 450))?.jpegData(compressionQuality: 0.8) {
-                try? jpg.write(to: dest, options: .atomic)
+            let key = "\(cur.id)|\(cur.coverUrl)"
+            if lastWidgetCoverKey != key || !FileManager.default.fileExists(atPath: dest.path) {
+                if let data = try? await api.data(cur.coverUrl), let img = UIImage(data: data),
+                   let thumb = await img.byPreparingThumbnail(ofSize: CGSize(width: 300, height: 450)),
+                   let jpg = thumb.jpegData(compressionQuality: 0.8) {
+                    try? jpg.write(to: dest, options: .atomic)
+                    lastWidgetCoverKey = key
+                }
             }
-        } else if cur == nil, let dest = WidgetSnapshot.coverURL { try? FileManager.default.removeItem(at: dest) }
+        } else if cur == nil, let dest = WidgetSnapshot.coverURL {
+            try? FileManager.default.removeItem(at: dest)
+            lastWidgetCoverKey = nil
+        }
         snap.updated = .now
         snap.save()
         WidgetCenter.shared.reloadAllTimelines()

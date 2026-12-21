@@ -16,18 +16,23 @@ struct ConnectView: View {
         ZStack {
             Theme.background.ignoresSafeArea()
             RadialGradient(colors: [Theme.accent.opacity(0.22), .clear], center: .top, startRadius: 0, endRadius: 420).ignoresSafeArea()
-            VStack(spacing: 18) {
-                FolioMark().frame(width: 72, height: 72)
-                Text("Folio").font(Theme.display(40))
-                switch step {
-                case .choose: choose
-                case .device: device
-                case .server: serverForm
+            ScrollView {
+                VStack(spacing: 18) {
+                    FolioMark().frame(width: 72, height: 72)
+                    Text("Folio").font(Theme.display(40))
+                    switch step {
+                    case .choose: choose
+                    case .device: device
+                    case .server: serverForm
+                    }
+                    if let error { Text(error).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center) }
                 }
-                if let error { Text(error).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center) }
+                .padding(28).frame(maxWidth: 440)
+                .frame(maxWidth: .infinity)
+                .animation(.snappy, value: step)
             }
-            .padding(28).frame(maxWidth: 440)
-            .animation(.snappy, value: step)
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollDismissesKeyboard(.interactively)
         }
     }
 
@@ -78,7 +83,7 @@ struct ConnectView: View {
                 .padding(14).background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
             SecureField("Password (if you set one)", text: $password)
                 .padding(14).background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
-            primary("Connect", disabled: server.isEmpty) { try await model.connect(server: server, password: password) }
+            primary("Connect", disabled: server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) { try await model.connect(server: server, password: password) }
             back
         }
     }
