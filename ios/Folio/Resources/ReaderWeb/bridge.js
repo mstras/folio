@@ -61,10 +61,18 @@ a,a *{color:${link}!important}img,svg{max-width:100%!important;height:auto}
     if (window.__ttsContinue) { window.__ttsContinue = false; setTimeout(() => folio.sentences(), 300); }
   }
 
+  function applyHighlightTheme(p) {
+    const dark = (THEMES[p.theme] || THEMES.paper)[2] === 'dark';
+    let st = document.getElementById('folio-hl-theme');
+    if (!st) { st = document.createElement('style'); st.id = 'folio-hl-theme'; document.head.appendChild(st); }
+    st.textContent = `.folio-hl, .folio-hl rect { mix-blend-mode: ${dark ? 'screen' : 'multiply'} !important; fill-opacity: ${dark ? '0.32' : '0.35'} !important; }`;
+  }
+
   window.folio = {
     async open(o) {
       try {
         prefs = o.prefs;
+        applyHighlightTheme(prefs);
         const buf = await (await fetch(o.url)).arrayBuffer();
         book = ePub(buf);
         rendition = book.renderTo('viewer', { width: '100%', height: '100%', flow: prefs.flow === 'scrolled' ? 'scrolled-doc' : 'paginated', spread: prefs.spread === 'none' ? 'none' : 'auto', minSpreadWidth: 900, allowScriptedContent: false });
@@ -91,8 +99,7 @@ a,a *{color:${link}!important}img,svg{max-width:100%!important;height:auto}
     displayPercent(p) { if (book.locations.length()) rendition.display(book.locations.cfiFromPercentage(p)); },
     setPrefs(p) {
       const old = prefs; prefs = p;
-      const dark = (THEMES[p.theme] || THEMES.paper)[2] === 'dark';
-      document.querySelectorAll('.folio-hl').forEach(el => { el.style.mixBlendMode = dark ? 'screen' : 'multiply'; });
+      applyHighlightTheme(p);
       rendition.getContents().forEach(apply);
       rendition.themes.fontSize(sizeFor(p) + '%');
       if (old.flow !== p.flow) rendition.flow(p.flow === 'scrolled' ? 'scrolled-doc' : 'paginated');

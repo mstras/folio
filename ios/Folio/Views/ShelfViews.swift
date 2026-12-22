@@ -132,7 +132,7 @@ struct BooksView: View {
     }
 }
 
-/// Archive / finished actions for a book, used in context menus.
+/// Archive / finished / offline download actions for a book, used in context menus.
 struct BookActions: View {
     @Environment(AppModel.self) private var model
     let book: Book; let done: () async -> Void
@@ -143,10 +143,20 @@ struct BookActions: View {
             Button { act("archive", ["archived": true]) } label: { Label("Archive", systemImage: "archivebox") }
             Button { act("finished", ["finished": !((book.finishedAt ?? 0) > 0)]) } label: { Label((book.finishedAt ?? 0) > 0 ? "Mark as unread" : "Mark as finished", systemImage: "checkmark.circle") }
         }
+        if APIClient.isDownloaded(book) {
+            Button(role: .destructive) { removeDownload() } label: { Label("Remove download", systemImage: "trash") }
+        }
     }
     private func act(_ path: String, _ body: [String: Bool]) {
         Task {
             _ = try? await model.api?.send("/api/books/\(book.id)/\(path)", method: "POST", body: body, as: Book.self)
+            await done(); await model.refresh()
+        }
+    }
+    private func removeDownload() {
+        APIClient.removeLocalFile(for: book)
+        Task {
+            if model.isLocal { _ = try? await model.api?.send("/api/books/\(book.id)/file", method: "DELETE", as: OK.self) }
             await done(); await model.refresh()
         }
     }

@@ -403,6 +403,19 @@ app.put('/api/settings', wrap(async (req, res) => {
   res.json(publicSettings());
 }));
 
+// ---------- Full export (for moving from a Folio server to on-device mode) ----------
+app.get('/api/export', wrap(async (req, res) => {
+  const sources = db.prepare('SELECT id, name, type, url, username, password, recent_url AS recentUrl, color, sort FROM sources ORDER BY sort, id').all();
+  const books = db.prepare(`SELECT b.id, b.source_id AS sourceId, b.title, b.authors, b.series, b.series_index AS seriesIndex, b.summary, b.cover,
+    b.acq_href AS acqHref, b.acq_type AS acqType, b.format, b.abs_id AS absId, b.added_at AS addedAt, b.last_opened AS lastOpened,
+    b.finished_at AS finishedAt, b.archived_at AS archivedAt,
+    p.locator, p.percent, p.chapter_index AS chapterIndex, p.chapter_title AS chapterTitle, p.chapter_fraction AS chapterFraction, p.updated_at AS progressAt
+    FROM books b LEFT JOIN progress p ON p.book_id = b.id`).all();
+  const sessions = db.prepare('SELECT id, book_id AS bookId, day, started_at AS startedAt, seconds, pages, percent_start AS percentStart, percent_end AS percentEnd, mode FROM sessions').all();
+  const annotations = db.prepare('SELECT id, book_id AS bookId, kind, locator, text, note, color, chapter_title AS chapterTitle, created_at AS createdAt FROM annotations').all();
+  res.json({ version: 1, sources, books, sessions, annotations, settings: getSettings() });
+}));
+
 // ---------- Static web app ----------
 const nm = (p) => path.join(ROOT, 'node_modules', p);
 const vendor = {

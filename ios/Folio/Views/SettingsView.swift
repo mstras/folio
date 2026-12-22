@@ -6,9 +6,19 @@ struct SettingsView: View {
     @AppStorage("liveActivities") private var liveActivities = true
     @State private var settings: ServerSettings?
     @State private var editing: SourceDraft?
-    @State private var moving = false
+    @State private var movingToServer = false
+    @State private var movingToDevice = false
+    @State private var confirmSignOut = false
+    @State private var confirmClearDownloads = false
+    @State private var downloadBytes: Int64 = 0
     @State private var iCloud = UserDefaults.standard.string(forKey: CloudSync.modeKey) == "icloud"
     @State private var syncing = false
+
+    private var serverAddress: String {
+        guard let url = model.api?.base, let host = url.host else { return "" }
+        if let port = url.port { return "\(host):\(port)" }
+        return host
+    }
 
     var body: some View {
         Form {
@@ -49,6 +59,16 @@ struct SettingsView: View {
                     Text("Recaps only use the pages you've already read." + (model.isLocal ? " On this device, Folio calls your AI provider directly with your own key." : ""))
                 }
             }
+            Section("Storage") {
+                LabeledContent("Downloaded books", value: ByteCountFormatter.string(fromByteCount: downloadBytes, countStyle: .file))
+                if downloadBytes > 0 {
+                    Button("Remove downloaded books", role: .destructive) { confirmClearDownloads = true }
+                }
+                Button("Clear cover cache") {
+                    ImageCache.shared.clear()
+                    APIClient.clearImageCache()
+                }
+            }
             if model.isLocal {
                 Section {
                     Toggle("Sync with iCloud", isOn: $iCloud).disabled(!CloudSync.signedIn && !iCloud)
@@ -64,15 +84,18 @@ struct SettingsView: View {
                          : "Everything stays on this device.")
                 }
                 Section {
-                    Button("Move to a Folio server…") { moving = true }
-                    Button("Change setup", role: .destructive) { model.signOut() }
+                    Button("Move to a Folio server…") { movingToServer = true }
+                    Button("Change setup", role: .destructive) { confirmSignOut = true }
                 } header: { Text("Folio server") } footer: {
                     Text("Run Folio on your own server to read in a web browser too. Moving copies your libraries, progress, highlights and stats there; nothing is deleted from this device.")
                 }
             } else {
-                Section("Server") {
-                    LabeledContent("Address", value: model.api?.base.host ?? "")
-                    Button("Sign out", role: .destructive) { model.signOut() }
+                Section {
+                    LabeledContent("Address", value: serverAddress)
+                    Button("Move to this device…") { movingToDevice = true }
+                    Button("Sign out", role: .destructive) { confirmSignOut = true }
+                } header: { Text("Server") } footer: {
+                    Text("Moving to this device copies your libraries, progress, highlights and stats from the server so you can keep reading without running a server.")
                 }
             }
             Section { } footer: {
@@ -82,13 +105,33 @@ struct SettingsView: View {
             }
         }
         .navigationTitle("Settings")
-        .task { settings = try? await model.api?.send("/api/settings") }
+        .task(id: model.api?.base.absoluteString) {
+            settings = nil
+            settings = try? await model.api?.send("/api/settings")
+            iCloud = UserDefaults.standard.string(forKey: CloudSync.modeKey) == "icloud"
+            downloadBytes = APIClient.downloadedStorageBytes()
+        }
+        .onAppear { downloadBytes = APIClient.downloadedStorageBytes() }
         .onChange(of: settings?.dailyGoalMinutes) { old, new in if old != nil && old != new { save() } }
         .onChange(of: settings?.yearlyGoalBooks) { old, new in if old != nil && old != new { save() } }
         .onChange(of: settings?.recapMode) { old, new in if old != nil && old != new { save() } }
         .onChange(of: settings?.recapMinBreakHours) { old, new in if old != nil && old != new { save() } }
         .sheet(item: $editing) { SourceEditor(draft: $0) }
-        .sheet(isPresented: $moving) { MoveToServerView() }
+        .sheet(isPresented: $movingToServer) { MoveToServerView() }
+        .sheet(isPresented: $movingToDevice) { MoveToDeviceView() }
+        .confirmationDialog(model.isLocal ? "Change setup?" : "Sign out of \(serverAddress)?", isPresented: $confirmSignOut, titleVisibility: .visible) {
+            Button(model.isLocal ? "Change setup" : "Sign out", role: .destructive) { model.signOut() }
+        } message: {
+            Text(model.isLocal ? "Your on-device libraries and reading history stay on this device." : "You can sign back in or switch to on-device mode anytime.")
+        }
+        .confirmationDialog("Remove all downloaded books?", isPresented: $confirmClearDownloads, titleVisibility: .visible) {
+            Button("Remove downloads", role: .destructive) {
+                APIClient.clearDownloadedBooks()
+                downloadBytes = APIClient.downloadedStorageBytes()
+            }
+        } message: {
+            Text("Your progress, highlights and stats won't be affected. Books will re-download when you open them.")
+        }
     }
 
     func providerName(_ p: String?) -> String { ["gemini": "Gemini", "ollama": "Ollama", "openai": "OpenAI-compatible"][p ?? ""] ?? "Ready" }
@@ -235,11 +278,14 @@ struct MoveToServerView: View {
         NavigationStack {
             Form {
                 if let report {
-                    Section("Done") {
+                    Section(report.switched ? "Done" : "Migration incomplete") {
                         LabeledContent("Libraries", value: "\(report.libraries)")
                         LabeledContent("Books", value: "\(report.books)")
                         LabeledContent("Reading sessions", value: "\(report.sessions)")
                         LabeledContent("Highlights and bookmarks", value: "\(report.annotations)")
+                        if !report.switched {
+                            Text("Couldn't copy your libraries to the server, so Folio stayed in on-device mode.").font(.footnote).foregroundStyle(.secondary)
+                        }
                     }
                     if !report.problems.isEmpty { Section("Couldn't copy") { ForEach(report.problems, id: \.self) { Text($0).font(.footnote) } } }
                 } else {
@@ -259,7 +305,7 @@ struct MoveToServerView: View {
             .toolbar {
                 if report == nil {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(busy) }
-                    ToolbarItem(placement: .confirmationAction) { Button("Move") { Task { await move() } }.disabled(server.isEmpty || busy) }
+                    ToolbarItem(placement: .confirmationAction) { Button("Move") { Task { await move() } }.disabled(server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || busy) }
                 } else {
                     ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
                 }
@@ -273,6 +319,60 @@ struct MoveToServerView: View {
         do {
             let client = try await model.serverClient(server: server, password: password)
             report = await model.moveToServer(client) { s in status = s }
+        } catch { self.error = error.localizedDescription }
+    }
+}
+
+/// Copies data from the connected Folio server into on-device storage and switches to standalone mode.
+struct MoveToDeviceView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var iCloud = CloudSync.signedIn
+    @State private var status: String?
+    @State private var error: String?
+    @State private var report: AppModel.MigrationReport?
+    @State private var busy = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let report {
+                    Section("Done") {
+                        LabeledContent("Libraries", value: "\(report.libraries)")
+                        LabeledContent("Books", value: "\(report.books)")
+                        LabeledContent("Reading sessions", value: "\(report.sessions)")
+                        LabeledContent("Highlights and bookmarks", value: "\(report.annotations)")
+                    }
+                    if !report.problems.isEmpty { Section("Couldn't copy") { ForEach(report.problems, id: \.self) { Text($0).font(.footnote) } } }
+                } else {
+                    Section {
+                        Toggle("Sync with iCloud", isOn: $iCloud).disabled(!CloudSync.signedIn)
+                    } footer: {
+                        Text("Your libraries, books, progress, highlights, reading history and goals are copied from your Folio server to this device, and Folio switches to on-device mode. Nothing is deleted from your server.")
+                    }
+                    if let status { Section { HStack { ProgressView(); Text(status).font(.footnote) } } }
+                    if let error { Section { Text(error).font(.footnote).foregroundStyle(.red) } }
+                }
+            }
+            .navigationTitle("Move to this device")
+            .navigationBarTitleDisplayMode(.inline)
+            .interactiveDismissDisabled(busy)
+            .toolbar {
+                if report == nil {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(busy) }
+                    ToolbarItem(placement: .confirmationAction) { Button("Move") { Task { await move() } }.disabled(busy) }
+                } else {
+                    ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                }
+            }
+        }
+    }
+
+    func move() async {
+        busy = true; error = nil; status = "Preparing…"
+        defer { busy = false; status = nil }
+        do {
+            report = try await model.moveToDevice(iCloud: iCloud && CloudSync.signedIn) { s in status = s }
         } catch { self.error = error.localizedDescription }
     }
 }

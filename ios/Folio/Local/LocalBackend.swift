@@ -621,4 +621,125 @@ actor LocalBackend {
     /// Everything stored on the device, for moving to a Folio server.
     func snapshot() -> LState { store.state }
     func secret(forSource id: Int) -> String { SecretStore.get(SecretStore.sourceKey(id)) }
+    func localSummary() -> (libraries: Int, books: Int) {
+        (store.liveSources.count, store.state.books.values.filter { !$0.deleted }.count)
+    }
+
+    /// Merges a full export from a Folio server into on-device storage, preserving newer local records.
+    func importFromServer(_ export: ServerExport) async -> (libraries: Int, books: Int, sessions: Int, annotations: Int, problems: [String]) {
+        await pullIfNeeded(force: true)
+        var libCount = 0, bookCount = 0, sessionCount = 0, annCount = 0
+        let problems: [String] = []
+        let now = Clock.nowMs
+
+        var sourceMap: [Int: Int] = [:]
+        var bookMap: [String: String] = [:]
+
+        store.mutate { st in
+            // 1. Sources (match existing by normalized URL)
+            for src in export.sources {
+                let norm = normalizeLibraryURL(src.url)
+                if let existing = st.sources.values.first(where: { !$0.deleted && normalizeLibraryURL($0.url) == norm }) {
+                    sourceMap[src.id] = existing.id
+                    if let pw = src.password, !pw.isEmpty, SecretStore.get(SecretStore.sourceKey(existing.id)).isEmpty {
+                        SecretStore.set(SecretStore.sourceKey(existing.id), pw)
+                    }
+                    continue
+                }
+                let localId = Int.random(in: 1...Int(Int32.max))
+                let rec = LSource(id: localId, name: src.name.trimmed.nilIfEmpty ?? "Library", type: src.type, url: src.url.trimmed,
+                                  username: src.username ?? "", recentUrl: src.recentUrl ?? "", color: src.color ?? "", sort: src.sort ?? 0,
+                                  updatedAt: now, deleted: false)
+                st.sources[String(localId)] = rec
+                if let pw = src.password, !pw.isEmpty { SecretStore.set(SecretStore.sourceKey(localId), pw) }
+                sourceMap[src.id] = localId
+                libCount += 1
+            }
+
+            // 2. Books & progress
+            for b in export.books {
+                guard let sid = b.sourceId.flatMap({ sourceMap[$0] }) else { continue }
+                let localId = OPDS.bookId(sid, b.acqHref)
+                bookMap[b.id] = localId
+                let fmt = (b.format ?? "").nilIfEmpty ?? OPDS.formatOf(b.acqType, b.acqHref)
+                let cur = st.books[localId]
+                var rec = cur ?? LBook(id: localId, sourceId: sid, title: b.title, acqHref: b.acqHref, format: fmt, addedAt: b.addedAt ?? now, updatedAt: now)
+                rec.sourceId = sid
+                rec.title = b.title.nilIfEmpty ?? rec.title
+                rec.authors = b.authors ?? rec.authors
+                rec.series = b.series ?? rec.series
+                rec.seriesIndex = b.seriesIndex ?? rec.seriesIndex
+                rec.summary = b.summary ?? rec.summary
+                rec.cover = b.cover ?? rec.cover
+                rec.acqHref = b.acqHref
+                rec.acqType = b.acqType ?? rec.acqType
+                if !fmt.isEmpty { rec.format = fmt }
+                if let absId = b.absId, !absId.isEmpty { rec.absId = absId }
+                rec.lastOpened = max(rec.lastOpened, b.lastOpened ?? 0)
+                rec.finishedAt = max(rec.finishedAt, b.finishedAt ?? 0)
+                rec.archivedAt = max(rec.archivedAt, b.archivedAt ?? 0)
+                rec.deleted = false
+                rec.updatedAt = now
+                st.books[localId] = rec
+                bookCount += 1
+
+                let pAt = b.progressAt ?? 0
+                if pAt > (st.progress[localId]?.updatedAt ?? 0) {
+                    st.progress[localId] = LProgress(locator: b.locator ?? "", percent: min(1, max(0, b.percent ?? 0)),
+                                                     chapterIndex: b.chapterIndex ?? 0, chapterTitle: b.chapterTitle ?? "",
+                                                     chapterFraction: b.chapterFraction ?? 0, updatedAt: pAt)
+                }
+
+                // Keep downloaded book files & EPUB location caches under the local book id (zero extra space via hard link).
+                if !fmt.isEmpty {
+                    APIClient.linkOrCopy(from: APIClient.localFile(id: b.id, format: fmt), to: APIClient.localFile(id: localId, format: fmt))
+                }
+                APIClient.linkOrCopy(from: APIClient.locationsFile(id: b.id), to: APIClient.locationsFile(id: localId))
+            }
+
+            // 3. Reading sessions
+            for s in export.sessions {
+                guard let localBookId = bookMap[s.bookId], s.day.reTest("^\\d{4}-\\d{2}-\\d{2}$") else { continue }
+                let existingSecs = st.sessions[s.id]?.seconds ?? -1
+                let secs = min(max(0, s.seconds ?? 0), 6 * 3600)
+                if secs > existingSecs {
+                    st.sessions[s.id] = LSession(id: s.id, bookId: localBookId, day: s.day, startedAt: s.startedAt ?? now,
+                                                 seconds: secs, pages: s.pages ?? 0, percentStart: s.percentStart ?? 0,
+                                                 percentEnd: s.percentEnd ?? 0, mode: s.mode == "listen" ? "listen" : "read", updatedAt: now)
+                    sessionCount += 1
+                }
+            }
+
+            // 4. Highlights & bookmarks
+            for a in export.annotations {
+                guard let localBookId = bookMap[a.bookId] else { continue }
+                if let existing = st.annotations[a.id], existing.deleted, existing.updatedAt > (a.createdAt ?? 0) { continue }
+                st.annotations[a.id] = LAnnotation(id: a.id, bookId: localBookId, kind: a.kind == "bookmark" ? "bookmark" : "highlight",
+                                                   locator: a.locator, text: a.text ?? "", note: a.note ?? "",
+                                                   color: a.color?.nilIfEmpty ?? "yellow", chapterTitle: a.chapterTitle ?? "",
+                                                   createdAt: a.createdAt ?? now, updatedAt: now, deleted: false)
+                annCount += 1
+            }
+
+            // 5. Goals & AI config
+            if let srv = export.settings {
+                st.settings.dailyGoalMinutes = srv.dailyGoalMinutes
+                st.settings.yearlyGoalBooks = srv.yearlyGoalBooks
+                st.settings.recapMode = srv.recapMode
+                st.settings.recapMinBreakHours = srv.recapMinBreakHours
+                if let minPct = srv.recapMinPercent { st.settings.recapMinPercent = minPct }
+                if let ai = srv.ai, !ai.provider.isEmpty, st.settings.ai.provider.isEmpty {
+                    st.settings.ai = LAIConfig(provider: ai.provider, geminiModel: ai.geminiModel, ollamaUrl: ai.ollamaUrl,
+                                               ollamaModel: ai.ollamaModel, openaiBase: ai.openaiBase, openaiModel: ai.openaiModel)
+                    if !ai.geminiKey.isEmpty && ai.geminiKey != "••••••" { SecretStore.set(SecretStore.geminiKey, ai.geminiKey) }
+                    if !ai.openaiKey.isEmpty && ai.openaiKey != "••••••" { SecretStore.set(SecretStore.openaiKey, ai.openaiKey) }
+                }
+                st.settings.updatedAt = now
+            }
+        }
+
+        info = [:]; recent = nil
+        if sync.enabled { await push() }
+        return (libCount, bookCount, sessionCount, annCount, problems)
+    }
 }

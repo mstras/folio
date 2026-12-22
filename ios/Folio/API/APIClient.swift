@@ -101,14 +101,62 @@ final class APIClient: @unchecked Sendable {
         let ext = format == "audio" ? "m4b" : format
         return booksDir.appendingPathComponent("\(id).\(ext)")
     }
+    static func locationsFile(id: String) -> URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("loc-\(id).json")
+    }
+    static func isDownloaded(_ book: Book) -> Bool {
+        let p = localFile(for: book).path
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: p),
+              let size = attrs[.size] as? NSNumber else { return false }
+        return size.int64Value > 0
+    }
+    /// Hard-links a file on APFS (zero extra space, keeps source intact) with copy fallback.
+    static func linkOrCopy(from old: URL, to new: URL) {
+        let fm = FileManager.default
+        guard old != new, fm.fileExists(atPath: old.path), !fm.fileExists(atPath: new.path) else { return }
+        if (try? fm.linkItem(at: old, to: new)) == nil {
+            try? fm.copyItem(at: old, to: new)
+        }
+    }
+    static func removeLocalFile(for book: Book) {
+        let fm = FileManager.default
+        try? fm.removeItem(at: localFile(for: book))
+        try? fm.removeItem(at: locationsFile(id: book.id))
+        let pages = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Local/pages/\(book.id)", isDirectory: true)
+        try? fm.removeItem(at: pages)
+    }
+    static func downloadedStorageBytes() -> Int64 {
+        let fm = FileManager.default
+        let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        let dirs = [booksDir, caches.appendingPathComponent("Local/pages", isDirectory: true)]
+        var total: Int64 = 0
+        for d in dirs {
+            guard let it = fm.enumerator(at: d, includingPropertiesForKeys: [.fileSizeKey], options: [.skipsHiddenFiles]) else { continue }
+            for case let u as URL in it {
+                if let sz = try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize { total += Int64(sz) }
+            }
+        }
+        return total
+    }
+    static func clearDownloadedBooks() {
+        let fm = FileManager.default
+        let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        if let items = try? fm.contentsOfDirectory(at: booksDir, includingPropertiesForKeys: nil) {
+            for u in items { try? fm.removeItem(at: u) }
+        }
+        try? fm.removeItem(at: caches.appendingPathComponent("Local/pages", isDirectory: true))
+    }
+    static func clearImageCache() {
+        let fm = FileManager.default
+        let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        try? fm.removeItem(at: caches.appendingPathComponent("Local/img", isDirectory: true))
+    }
 
     /// Downloads the book file once and keeps it for offline reading.
     func download(_ book: Book, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         let dest = Self.localFile(for: book)
-        if let attrs = try? FileManager.default.attributesOfItem(atPath: dest.path),
-           let size = attrs[.size] as? NSNumber, size.int64Value > 0 {
-            return dest
-        }
+        if Self.isDownloaded(book) { return dest }
         try? FileManager.default.removeItem(at: dest)
         if let local {
             try await local.download(bookId: book.id, to: dest, progress: progress)

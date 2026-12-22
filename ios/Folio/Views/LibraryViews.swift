@@ -228,7 +228,11 @@ struct BookDetailSheet: View {
                     if let s = entry.series, !s.isEmpty { Text("\(s)\(entry.seriesIndex.map { $0.isEmpty ? "" : " · Book \($0)" } ?? "")").font(.subheadline.weight(.medium)).foregroundStyle(Theme.accent) }
                 }
                 if let error { Text(error).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center) }
-                if entry.readable {
+                if model.isLocal && entry.format == "cbr" {
+                    Label("CBR comics require a Folio server. Convert to CBZ or connect a server.", systemImage: "server.rack")
+                        .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        .padding(12).background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
+                } else if entry.readable {
                     Button {
                         busy = true; error = nil
                         Task {
@@ -245,6 +249,11 @@ struct BookDetailSheet: View {
                         HStack { if busy { ProgressView().tint(.black) }; Label(entry.format == "audio" ? "Listen" : (entry.percent ?? 0) > 0 ? "Continue reading" : "Read now", systemImage: entry.format == "audio" ? "headphones" : "book").bold() }
                             .frame(maxWidth: 280).padding(.vertical, 14)
                     }.background(Theme.accent, in: Capsule()).foregroundStyle(.black).disabled(busy)
+                    if let bid = entry.bookId, let fmt = entry.format, !fmt.isEmpty,
+                       FileManager.default.fileExists(atPath: APIClient.localFile(id: bid, format: fmt).path) {
+                        Label("Downloaded for offline reading", systemImage: "arrow.down.circle.fill")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 } else {
                     Text("This format isn't supported yet.").foregroundStyle(.secondary)
                 }

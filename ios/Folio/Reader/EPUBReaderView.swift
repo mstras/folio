@@ -59,7 +59,7 @@ struct Selection: Equatable { let cfi: String; let text: String; let point: CGPo
 
     init(book: Book) { self.book = book }
 
-    private var locationsFile: URL { FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("loc-\(book.id).json") }
+    private var locationsFile: URL { APIClient.locationsFile(id: book.id) }
 
     func makeWebView(file: URL) -> WKWebView {
         let cfg = WKWebViewConfiguration()
@@ -163,12 +163,26 @@ struct Selection: Equatable { let cfi: String; let text: String; let point: CGPo
         js("folio.highlight({locator: \(Self.quote(a.locator)), id: \(Self.quote(a.id)), fill: '\(Self.colorHex(for: a.color))'})")
     }
     func highlight(color: String, note: String = "") {
-        guard let s = selection, let api else { return }
+        guard let s = selection, api != nil else { return }
         selection = nil; js("folio.clearSelection()")
+        highlight(selection: s, color: color, note: note)
+    }
+    func highlight(selection s: Selection, color: String, note: String = "") {
+        guard let api else { return }
         struct A: Encodable { let kind = "highlight"; let locator: String; let text: String; let color: String; let note: String; let chapterTitle: String }
         Task {
             if let a: Annotation = try? await api.send("/api/books/\(book.id)/annotations", method: "POST", body: A(locator: s.cfi, text: s.text, color: color, note: note, chapterTitle: loc?.chapterTitle ?? "")) {
                 annotations.append(a); draw(a)
+            }
+        }
+    }
+    func updateNote(_ a: Annotation, note: String) {
+        guard let api else { return }
+        struct A: Encodable { let id, kind, locator, text, note, color, chapterTitle: String; let createdAt: Double }
+        Task {
+            let body = A(id: a.id, kind: a.kind, locator: a.locator, text: a.text, note: note, color: a.color ?? "yellow", chapterTitle: a.chapter_title ?? "", createdAt: a.created_at)
+            if let updated: Annotation = try? await api.send("/api/books/\(book.id)/annotations", method: "POST", body: body) {
+                if let idx = annotations.firstIndex(where: { $0.id == a.id }) { annotations[idx] = updated }
             }
         }
     }
@@ -212,6 +226,7 @@ struct EPUBReaderView: View {
 private struct EPUBReaderContent: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var hSize
     let book: Book; let file: URL; let forceRecap: Bool; let systemScheme: ColorScheme
     @StateObject private var model: EPUBModel
     @State private var prefs = ReaderPrefs.load()
@@ -221,7 +236,11 @@ private struct EPUBReaderContent: View {
     @State private var speaking = false
     @State private var slider: Double?
     @State private var backCfi: String?
-    @State private var confirmRemove: Annotation?
+    @State private var selectedHighlight: Annotation?
+    @State private var pendingNoteSelection: Selection?
+    @State private var editingNoteHighlight: Annotation?
+    @State private var noteText = ""
+    @State private var hapticCount = 0
     @State private var scrubLabel = ""
     @State private var lookup: Lookup?
     @State private var showCharacters = false
@@ -236,6 +255,7 @@ private struct EPUBReaderContent: View {
 
     private var themeName: String { prefs.resolvedTheme(systemScheme) }
     private var theme: ReaderTheme { .named(themeName) }
+    private var capSingleColumn: Bool { hSize == .regular && prefs.spread == "none" }
 
     private func prefsJSON() -> String {
         var d: [String: Any] = ["theme": themeName, "font": prefs.font, "size": prefs.size, "lineHeight": prefs.lineHeight, "justify": prefs.justify, "flow": prefs.flow, "spread": prefs.spread,
@@ -250,7 +270,9 @@ private struct EPUBReaderContent: View {
             if prefs.texture { PaperTexture() }
             VStack(spacing: 0) {
                 Text(model.loc?.chapterTitle.isEmpty == false ? model.loc!.chapterTitle : book.title).font(.caption).foregroundStyle(theme.muted).lineLimit(1).frame(height: 34).padding(.horizontal, 60)
-                EPUBWebView(model: model, file: file).padding(.horizontal, CGFloat(prefs.margin) * 4)
+                EPUBWebView(model: model, file: file)
+                    .padding(.horizontal, CGFloat(prefs.margin) * 4)
+                    .frame(maxWidth: capSingleColumn ? 740 : .infinity)
                 footer.frame(height: 30)
             }
             .opacity(model.opened ? 1 : 0)
@@ -272,6 +294,7 @@ private struct EPUBReaderContent: View {
         .preferredColorScheme(theme.dark ? .dark : .light)
         .statusBarHidden(!chrome)
         .animation(.easeInOut(duration: 0.2), value: chrome)
+        .sensoryFeedback(.impact(flexibility: .soft), trigger: hapticCount)
         .sheet(item: $sheet) { k in
             switch k {
             case .toc: TOCSheet(model: model, onJump: jump)
@@ -281,9 +304,30 @@ private struct EPUBReaderContent: View {
         }
         .sheet(isPresented: $showCharacters) { CharactersSheet(book: book, api: app.api, chapterIndex: model.loc?.index, chapterFraction: model.loc?.frac) }
         .sheet(item: $lookup) { l in DefineSheet(word: l.word, context: l.context, api: app.api) }
-        .confirmationDialog("Remove this highlight?", isPresented: Binding(get: { confirmRemove != nil }, set: { if !$0 { confirmRemove = nil } }), presenting: confirmRemove) { a in
+        .confirmationDialog("Highlight", isPresented: Binding(get: { selectedHighlight != nil }, set: { if !$0 { selectedHighlight = nil } }), presenting: selectedHighlight) { a in
+            Button(a.note?.isEmpty == false ? "Edit note" : "Add note") {
+                noteText = a.note ?? ""
+                editingNoteHighlight = a
+            }
             Button("Remove highlight", role: .destructive) { model.remove(a) }
         } message: { a in Text(a.note?.isEmpty == false ? a.note! : a.text) }
+        .alert(editingNoteHighlight != nil ? "Edit note" : "Add a note", isPresented: Binding(
+            get: { pendingNoteSelection != nil || editingNoteHighlight != nil },
+            set: { if !$0 { pendingNoteSelection = nil; editingNoteHighlight = nil } }
+        )) {
+            TextField("Note", text: $noteText)
+            Button("Save") {
+                let text = noteText.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let sel = pendingNoteSelection {
+                    model.highlight(selection: sel, color: "yellow", note: text)
+                    hapticCount += 1
+                } else if let hl = editingNoteHighlight {
+                    model.updateNote(hl, note: text)
+                }
+                pendingNoteSelection = nil; editingNoteHighlight = nil
+            }
+            Button("Cancel", role: .cancel) { pendingNoteSelection = nil; editingNoteHighlight = nil }
+        }
         .onAppear(perform: setup)
         .onDisappear { model.teardown(); model.session?.stop(); model.speech.pause(); UIApplication.shared.isIdleTimerDisabled = false; OrientationLock.set("auto"); LiveActivityManager.shared.end() }
         .onChange(of: prefs.orientationLock) { _, v in OrientationLock.set(v) }
@@ -305,7 +349,7 @@ private struct EPUBReaderContent: View {
         model.speech.onSentence = { [weak model] i in model?.js("folio.speakIndex(\(i))"); model?.session?.activity() }
         model.speech.onFinished = { [weak model] in model?.js("folio.sectionDone()") }
         model.onCenterTap = { chrome.toggle() }
-        model.onHighlightTap = { confirmRemove = $0 }
+        model.onHighlightTap = { selectedHighlight = $0 }
         model.onTurn = { dir in animateTurn(dir) }
         model.onRelocated = { l in LiveActivityManager.shared.update(percent: l.percent, detail: l.chapterTitle) }
         OrientationLock.set(prefs.orientationLock)
@@ -361,10 +405,25 @@ private struct EPUBReaderContent: View {
                 Spacer()
                 VStack(spacing: 0) { Text(book.title).font(Theme.display(15)).lineLimit(1); Text(book.authors).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
                 Spacer()
-                iconButton("sparkles", label: "Story so far") { sheet = .recap }
-                iconButton("person.2", label: "Characters") { showCharacters = true }
-                iconButton(speaking ? "speaker.wave.2.fill" : "speaker.wave.2", label: speaking ? "Stop reading aloud" : "Read aloud") { if speaking { stopSpeech() } else { speaking = true; toggleSpeech() } }
-                iconButton(model.bookmarkCfi != nil ? "bookmark.fill" : "bookmark", label: model.bookmarkCfi != nil ? "Remove bookmark" : "Bookmark") { model.toggleBookmark() }
+                if hSize == .regular {
+                    iconButton("sparkles", label: "Story so far") { sheet = .recap }
+                    iconButton("person.2", label: "Characters") { showCharacters = true }
+                    iconButton(speaking ? "speaker.wave.2.fill" : "speaker.wave.2", label: speaking ? "Stop reading aloud" : "Read aloud") { if speaking { stopSpeech() } else { speaking = true; toggleSpeech() } }
+                } else {
+                    Menu {
+                        Button { sheet = .recap } label: { Label("Story so far", systemImage: "sparkles") }
+                        Button { showCharacters = true } label: { Label("Characters", systemImage: "person.2") }
+                        Button { if speaking { stopSpeech() } else { speaking = true; toggleSpeech() } } label: {
+                            Label(speaking ? "Stop reading aloud" : "Read aloud", systemImage: speaking ? "speaker.wave.2.fill" : "speaker.wave.2")
+                        }
+                    } label: {
+                        Image(systemName: speaking ? "speaker.wave.2.fill" : "ellipsis.circle")
+                            .font(.system(size: 18)).frame(width: 40, height: 40)
+                    }.accessibilityLabel("Reading tools")
+                }
+                iconButton(model.bookmarkCfi != nil ? "bookmark.fill" : "bookmark", label: model.bookmarkCfi != nil ? "Remove bookmark" : "Bookmark") {
+                    model.toggleBookmark(); hapticCount += 1
+                }
                 iconButton("textformat.size", label: "Appearance") { sheet = .appearance }
             }
             .padding(.horizontal, 8).padding(.vertical, 6).background(.bar)
@@ -395,11 +454,17 @@ private struct EPUBReaderContent: View {
 
     private func selectionBar(_ s: Selection) -> some View {
         GeometryReader { g in
+            let webOffset = capSingleColumn ? max(0, (g.size.width - 740) / 2) : 0
             HStack(spacing: 8) {
                 ForEach(["yellow", "green", "blue", "pink"], id: \.self) { c in
-                    Button { model.highlight(color: c) } label: { Circle().fill(EPUBModel.color(for: c)).frame(width: 26, height: 26).overlay(Circle().strokeBorder(.white.opacity(0.3), lineWidth: 2)) }
+                    Button { model.highlight(color: c); hapticCount += 1 } label: { Circle().fill(EPUBModel.color(for: c)).frame(width: 26, height: 26).overlay(Circle().strokeBorder(.white.opacity(0.3), lineWidth: 2)) }
                         .accessibilityLabel("Highlight \(c)")
                 }
+                Button {
+                    let sel = s; model.selection = nil; model.js("folio.clearSelection()")
+                    noteText = ""; pendingNoteSelection = sel
+                } label: { Image(systemName: "note.text.badge.plus").frame(width: 30, height: 26) }
+                    .accessibilityLabel("Highlight with note")
                 if s.text.split(separator: " ").count <= 4 {
                     Button {
                         let sel = s; model.selection = nil
@@ -411,7 +476,7 @@ private struct EPUBReaderContent: View {
                     .accessibilityLabel("Copy")
             }
             .padding(8).background(Color(hex: 0x1e1f23), in: Capsule()).foregroundStyle(.white).shadow(radius: 10)
-            .position(x: min(max(s.point.x + CGFloat(prefs.margin) * 4, 120), g.size.width - 120), y: max(s.point.y + 34 - 30, 40))
+            .position(x: min(max(s.point.x + webOffset + CGFloat(prefs.margin) * 4, 150), max(150, g.size.width - 150)), y: max(s.point.y + 34 - 30, 40))
         }
     }
 }

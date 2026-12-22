@@ -10,22 +10,31 @@ import SwiftUI
         return c
     }()
     private var inflight: [String: Task<UIImage?, Never>] = [:]
+    private var generation = 0
     func cached(_ path: String) -> UIImage? { cache.object(forKey: path as NSString) }
     func image(_ path: String, api: APIClient) async -> UIImage? {
         if let i = cache.object(forKey: path as NSString) { return i }
         if let t = inflight[path] { return await t.value }
+        let gen = generation
         let t = Task<UIImage?, Never> {
             guard let data = try? await api.data(path), let img = UIImage(data: data) else { return nil }
             return await img.byPreparingForDisplay() ?? img
         }
         inflight[path] = t
         let img = await t.value
+        guard generation == gen else { return nil }
         inflight[path] = nil
         if let img {
             let cost = max(1, Int(img.size.width * img.size.height * img.scale * img.scale * 4))
             cache.setObject(img, forKey: path as NSString, cost: cost)
         }
         return img
+    }
+    func clear() {
+        generation += 1
+        for t in inflight.values { t.cancel() }
+        inflight.removeAll()
+        cache.removeAllObjects()
     }
 }
 

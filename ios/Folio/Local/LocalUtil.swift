@@ -103,6 +103,17 @@ func queryEncode(_ s: String) -> String {
     return s.addingPercentEncoding(withAllowedCharacters: allowed) ?? s
 }
 
+/// Normalizes a library URL for comparison (lowercases scheme/host and trims trailing slashes).
+func normalizeLibraryURL(_ raw: String) -> String {
+    let trimmed = raw.trimmed
+    guard var comps = URLComponents(string: trimmed) else { return trimmed.reReplace("/+$", "").lowercased() }
+    comps.scheme = comps.scheme?.lowercased()
+    comps.host = comps.host?.lowercased()
+    while comps.path.hasSuffix("/") && comps.path.count > 1 { comps.path.removeLast() }
+    if comps.path == "/" { comps.path = "" }
+    return (comps.string ?? trimmed).reReplace("/+$", "")
+}
+
 private enum ISOFormatters {
     static let lock = NSLock()
     static let frac: ISO8601DateFormatter = { let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f }()

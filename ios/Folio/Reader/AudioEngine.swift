@@ -14,12 +14,14 @@ import UIKit
     @Published private(set) var duration = 0.0
     @Published private(set) var loading = false
     @Published var error: String?
+    @Published private(set) var sleepMinutes: Int?
     @Published var rate: Float = UserDefaults.standard.object(forKey: "audioRate") as? Float ?? 1 {
         didSet { UserDefaults.standard.set(rate, forKey: "audioRate"); if playing { player.rate = rate } }
     }
     var api: APIClient?
     var carPlayConnected = false
     private var session: SessionTracker?
+    private var sleepTask: Task<Void, Never>?
 
     private let player = AVPlayer()
     private var tracks: [(url: URL, start: Double, duration: Double)] = []
@@ -31,8 +33,10 @@ import UIKit
     private var routeObserver: NSObjectProtocol?
     private var itemStatusObserver: NSKeyValueObservation?
     private var resumeAfterInterruption = false
+    private var loadId = 0
     private var lastSave = Date.distantPast
     private var artwork: UIImage?
+    var isReady: Bool { book != nil && !tracks.isEmpty }
 
     private init() {
         observer = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] t in
@@ -111,33 +115,52 @@ import UIKit
 
     /// Loads a book (no-op if it's already loaded) and optionally starts playing.
     func load(_ book: Book, api: APIClient, autoplay: Bool = false) async {
-        if self.book?.id == book.id { if autoplay { play() }; return }
+        if self.book?.id == book.id && !tracks.isEmpty { if autoplay { play() }; return }
+        loadId += 1
+        let myLoad = loadId
         saveProgress()
-        session?.stop()
+        session?.stop(); session = nil
+        player.pause(); itemStatusObserver = nil; player.replaceCurrentItem(with: nil)
+        playing = false
         self.api = api; self.book = book; loading = true; error = nil; time = 0; duration = 0; tracks = []; trackIndex = 0
         do {
+            let loadedTracks: [(url: URL, start: Double, duration: Double)]
             if book.fromAudiobookshelf {
                 let r: TracksResponse = try await api.send("/api/books/\(book.id)/tracks")
-                tracks = r.tracks.map { t in
+                loadedTracks = r.tracks.map { t in
                     let tok = api.isLocal || api.token.isEmpty ? "" : (t.url.contains("?") ? "&" : "?") + "token=\(queryEncode(api.token))"
                     return (api.url(t.url + tok), t.startOffset, t.duration)
                 }
             } else {
                 let file = try await api.download(book) { _ in }
                 let d = try await AVURLAsset(url: file).load(.duration).seconds
-                tracks = [(file, 0, d.isFinite ? d : 0)]
+                loadedTracks = [(file, 0, d.isFinite ? d : 0)]
             }
-            guard !tracks.isEmpty else { throw APIError.server("No playable audio tracks were found.") }
+            guard loadId == myLoad, !Task.isCancelled else { return }
+            guard !loadedTracks.isEmpty else { throw APIError.server("No playable audio tracks were found.") }
+            tracks = loadedTracks
             duration = tracks.reduce(0) { $0 + $1.duration }
             let start = max(0, (Double(book.progress.locator) ?? 0) - 5)
             setTrack(for: start)
             loading = false
             try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
             let s = SessionTracker(bookId: book.id, mode: "listen", api: api); s.start(); session = s
-            if !book.coverUrl.isEmpty { artwork = await ImageCache.shared.image(book.coverUrl, api: api) }
+            if !book.coverUrl.isEmpty {
+                let img = await ImageCache.shared.image(book.coverUrl, api: api)
+                guard loadId == myLoad else { return }
+                artwork = img
+            }
             updateNowPlaying()
             if autoplay { play() }
-        } catch { self.error = error.localizedDescription; loading = false }
+        } catch is CancellationError {
+            guard loadId == myLoad else { return }
+            loading = false
+            if tracks.isEmpty { self.book = nil; self.api = nil }
+        } catch {
+            guard loadId == myLoad else { return }
+            self.error = error.localizedDescription
+            loading = false
+        }
     }
 
     private func setTrack(for global: Double) {
@@ -166,8 +189,31 @@ import UIKit
     func skip(_ s: Double) { seek(min(max(0, time + s), max(duration - 1, 0))) }
     func seek(_ t: Double) { let was = playing; setTrack(for: t); if was { player.rate = rate }; updateNowPlaying() }
 
-    /// Closes the player screen: audio keeps going only while CarPlay is connected.
-    func detachFromScreen() { if !carPlayConnected { pause() } }
+    func setSleep(_ minutes: Int?) {
+        sleepTask?.cancel(); sleepTask = nil; sleepMinutes = minutes
+        guard let minutes else { return }
+        sleepTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(minutes * 60))
+            guard !Task.isCancelled, let self else { return }
+            self.pause(); self.sleepMinutes = nil
+        }
+    }
+
+    /// Stops playback, saves progress, and clears the active audiobook (used on mini-player close and mode switches).
+    func reset() {
+        loadId += 1
+        sleepTask?.cancel(); sleepTask = nil; sleepMinutes = nil
+        saveProgress(force: true)
+        player.pause()
+        itemStatusObserver = nil
+        player.replaceCurrentItem(with: nil)
+        session?.stop(); session = nil
+        playing = false; loading = false; error = nil
+        book = nil; api = nil; tracks = []; trackIndex = 0; time = 0; duration = 0; artwork = nil
+        resumeAfterInterruption = false
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        LiveActivityManager.shared.end()
+    }
 
     private func tick(_ seconds: Double) {
         guard tracks.indices.contains(trackIndex), seconds.isFinite else { return }
