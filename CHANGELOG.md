@@ -2,6 +2,13 @@
 
 All notable changes to Folio are documented here. Versions follow [Semantic Versioning](https://semver.org/); while Folio is pre-1.0, minor versions may include breaking changes.
 
+## [0.5.0] - 2026-12-22
+
+### Added
+- **Native Android app (`com.strasserco.folio`).** Built with Kotlin and Jetpack Compose (`minSdk 26`, `targetSdk 35`) with both standalone on-device mode (OPDS 1.2/2.0 & Audiobookshelf directly on your phone) and self-hosted Folio server mode, plus two-way handoff (*Move to a Folio server* & *Move to this device*).
+- **Android readers:** bundled `epub.js` EPUB reader (with Literata, Atkinson Hyperlegible, and OpenDyslexic fonts, 5 themes, TOC, highlights & notes, dictionary lookup, Story so far, Characters, and Android TTS read-aloud), native `PdfRenderer` PDF reader with pinch-to-zoom and dark invert, CBZ/CBR comic reader with manga RTL mode, and Media3 ExoPlayer audiobook player with background playback, persistent mini-player, speed control, and sleep timer.
+- **Android CI & Play Store packaging:** adaptive launcher icons (including Android 13 monochrome icon), `EncryptedSharedPreferences`, R8 minification, unit tests, and GitHub Actions workflow producing debug/release `.apk` and Play Store `.aab` bundles.
+
 ## [0.4.0] - 2026-12-21
 
 ### Added
