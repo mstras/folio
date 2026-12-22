@@ -2,18 +2,29 @@
 
 All notable changes to Folio are documented here. Versions follow [Semantic Versioning](https://semver.org/); while Folio is pre-1.0, minor versions may include breaking changes.
 
-## [Unreleased]
+## [0.4.0] - 2026-12-21
 
 ### Added
 - **iOS: use Folio without a server.** First launch now offers *Use on this device* or *Connect to a Folio server*. On the device, the app reaches Calibre-Web, Komga, Kavita, Audiobookshelf and OPDS catalogs directly, and does everything the server does (recently added, search, downloads, comics, Audiobookshelf streaming and progress sync, stats, highlights, Story so far, characters, dictionary), except CBR comics and the web reader.
 - **iOS: iCloud sync** for on-device mode. Progress, highlights, reading history, goals and the library list sync between your devices; library passwords and AI keys sync through iCloud Keychain.
-- **iOS: move to a Folio server.** Copies libraries, books, progress, finished and archived dates, highlights, reading sessions and goals to a server, then switches the app to it.
+- **iOS: two-way handoff between server and on-device mode.** *Move to a Folio server* copies libraries, books, progress, finished and archived dates, highlights, reading sessions and goals to a server (preserving newer timestamps, hard-linking cached files, and syncing iCloud first). *Move to this device* exports the same data back from your Folio server via `GET /api/export`.
+- **iOS: persistent mini audio player & background playback.** Audiobooks keep playing when you navigate away or lock the screen, with a persistent mini-player bar and sleep timer.
+- **iOS: storage management & offline badges.** Downloaded books show an offline badge and a *Remove download* action; Settings now displays downloaded storage usage with options to remove downloads or clear the cover cache.
+- **iOS: test connection** button when adding or editing a library, plus an early warning when opening CBR comics in on-device mode.
 - **iOS: AI provider settings** in the app (Gemini, Ollama or OpenAI-compatible), for both modes.
-- Server: progress, finished, archive and annotation requests accept the original timestamp, so moved data keeps its dates.
-- iOS unit tests (zip and EPUB reading, OPDS 1 and 2 parsing, sync merging, the on-device API, stats) run in CI.
+- **iOS: Privacy Manifest** (`PrivacyInfo.xcprivacy`) and local-network usage prompt for physical devices and TestFlight.
+- Server: `GET /api/export` for full library/reading-data export, and progress, finished, archive and annotation requests accept original timestamps so moved data keeps its dates.
+- iOS unit tests (zip and EPUB reading, OPDS 1 and 2 parsing, sync merging, server/device handoff, the on-device API, stats) run in CI.
+
+### Changed
+- **iOS: EPUB reader polish.** Compact overflow menu on iPhone (full bar on iPad), 740 pt single-column reading width on iPad, highlight note creation and editing, subtle haptic feedback, and dark-theme highlight blend modes.
+- **iOS: Home & Settings UX.** Top error banner with Retry/Dismiss and empty-state *Add library* CTA on Home; confirmation dialogs before signing out or switching modes; existing on-device library summary in Connect; `host:port` shown in Settings.
+- **iOS: mode switch & sign-out cleanup.** Switching modes or signing out cleanly clears cover caches, resets audio playback, reloads Settings, and clears widget state.
 
 ### Fixed
-- iOS: books opened from Audiobookshelf on iPhone now keep their Audiobookshelf link, so progress syncs back to Audiobookshelf.
+- **iOS & server: Audiobookshelf.** Fixed reverse-proxy subpath doubling in Audiobookshelf feeds, preserved ebook location/progress fields in `absSetProgress`, decoded HTML entities in descriptions, and preserved the Audiobookshelf link on iPhone so progress syncs back.
+- **iOS: audio & readers.** Handled audio interruptions and headphone disconnects, observed player item failures, flushed reading progress on dismiss across EPUB/PDF/Comic, fixed `TOCSheet` highlight fallback crash, added orientation lock and invalid-PDF error UI to PDFs, fixed comic page jump on rotation, and added Cancel/Retry to download gates.
+- **iOS: storage, memory & stability.** Excluded downloaded books from iCloud device backup, bounded the cover `ImageCache`, hardened `ZipReader` bounds/overflow checks and `http`/`https` URL validation, offloaded CBZ extraction and EPUB indexing off the actor, fixed the "This week" chart collapsing weekdays with matching initials, and eliminated redundant Settings writes on load.
 
 ## [0.3.1] - 2026-12-16
 
