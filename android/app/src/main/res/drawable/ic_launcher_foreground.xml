@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <group
+        android:scaleX="0.60"
+        android:scaleY="0.60"
+        android:translateX="98"
+        android:translateY="104">
+        <!-- Spine 1 -->
+        <path
+            android:fillColor="#FFA06E25"
+            android:pathData="M110,150h42c7.7,0 14,6.3 14,14v234c0,7.7 -6.3,14 -14,14h-42c-7.7,0 -14,-6.3 -14,-14v-234c0,-7.7 6.3,-14 14,-14z" />
+        <!-- Spine 2 -->
+        <path
+            android:fillColor="#FFC38830"
+            android:pathData="M200,110h42c7.7,0 14,6.3 14,14v274c0,7.7 -6.3,14 -14,14h-42c-7.7,0 -14,-6.3 -14,-14v-274c0,-7.7 6.3,-14 14,-14z" />
+        <!-- Spine 3 -->
+        <path
+            android:fillColor="#FFEAA53C"
+            android:pathData="M290,176h42c7.7,0 14,6.3 14,14v208c0,7.7 -6.3,14 -14,14h-42c-7.7,0 -14,-6.3 -14,-14v-208c0,-7.7 6.3,-14 14,-14z" />
+        <!-- Leaning spine 4 -->
+        <group
+            android:pivotX="436"
+            android:pivotY="412"
+            android:rotation="14">
+            <path
+                android:fillColor="#FFEAA53C"
+                android:pathData="M380,118h42c7.7,0 14,6.3 14,14v272c0,7.7 -6.3,14 -14,14h-42c-7.7,0 -14,-6.3 -14,-14v-272c0,-7.7 6.3,-14 14,-14z" />
+        </group>
+        <!-- Shelf -->
+        <path
+            android:fillColor="#FFA06E25"
+            android:pathData="M90,424h348c3.3,0 6,2.7 6,6s-2.7,6 -6,6h-348c-3.3,0 -6,-2.7 -6,-6s2.7,-6 6,-6z" />
+    </group>
+</vector>
