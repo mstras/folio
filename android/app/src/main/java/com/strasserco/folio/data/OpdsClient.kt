@@ -101,7 +101,7 @@ object OpdsClient {
         } else if (ref.username.isNotBlank() || ref.password.isNotBlank()) {
             req.header("Authorization", Credentials.basic(ref.username, ref.password))
         }
-        req.header("User-Agent", "Folio-Android/0.4.0")
+        req.header("User-Agent", "Folio-Android/${com.strasserco.folio.BuildConfig.VERSION_NAME}")
         req.builder()
         return req.build()
     }
