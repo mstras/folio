@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="folio_amber">#EAA53C</color>
+    <color name="folio_bg_light">#F5F1E9</color>
+    <color name="folio_bg_dark">#0E0F11</color>
+</resources>

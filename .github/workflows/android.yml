@@ -1,0 +1,55 @@
+name: Android build
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths: ['android/**', '.github/workflows/android.yml']
+  pull_request:
+    paths: ['android/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Decode Play Store keystore (if configured)
+        if: ${{ secrets.FOLIO_KEYSTORE_BASE64 != '' }}
+        working-directory: android
+        run: echo "${{ secrets.FOLIO_KEYSTORE_BASE64 }}" | base64 -d > folio-upload.jks
+
+      - name: Run unit tests
+        working-directory: android
+        run: ./gradlew testDebugUnitTest
+
+      - name: Build debug APK (sideload / testing)
+        working-directory: android
+        run: ./gradlew assembleDebug
+
+      - name: Build release APK & Play Store AAB
+        working-directory: android
+        env:
+          FOLIO_KEYSTORE_PATH: ${{ secrets.FOLIO_KEYSTORE_BASE64 != '' && 'folio-upload.jks' || '' }}
+          FOLIO_KEYSTORE_PASSWORD: ${{ secrets.FOLIO_KEYSTORE_PASSWORD }}
+          FOLIO_KEY_ALIAS: ${{ secrets.FOLIO_KEY_ALIAS }}
+          FOLIO_KEY_PASSWORD: ${{ secrets.FOLIO_KEY_PASSWORD }}
+        run: ./gradlew assembleRelease bundleRelease
+
+      - name: Upload APK and AAB artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: folio-android
+          path: |
+            android/app/build/outputs/apk/debug/*.apk
+            android/app/build/outputs/apk/release/*.apk
+            android/app/build/outputs/bundle/release/*.aab
