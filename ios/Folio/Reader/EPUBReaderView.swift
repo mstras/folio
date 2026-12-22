@@ -11,10 +11,10 @@ final class FolioSchemeHandler: NSObject, WKURLSchemeHandler {
         guard let url = task.request.url else { return }
         let name = url.lastPathComponent
         let fileURL: URL? = name == "book.epub" ? bookFile : Bundle.main.url(forResource: (name as NSString).deletingPathExtension, withExtension: (name as NSString).pathExtension, subdirectory: "ReaderWeb")
-        guard let fileURL, let data = try? Data(contentsOf: fileURL) else {
+        guard let fileURL, let data = try? Data(contentsOf: fileURL, options: .mappedIfSafe) else {
             task.didFailWithError(URLError(.fileDoesNotExist)); return
         }
-        let mime = ["html": "text/html", "js": "text/javascript", "woff2": "font/woff2", "epub": "application/epub+zip"][url.pathExtension] ?? "application/octet-stream"
+        let mime = ["html": "text/html", "js": "text/javascript", "woff2": "font/woff2", "epub": "application/epub+zip"][url.pathExtension.lowercased()] ?? "application/octet-stream"
         let res = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": mime, "Content-Length": "\(data.count)", "Access-Control-Allow-Origin": "*"])!
         task.didReceive(res); task.didReceive(data); task.didFinish()
     }
@@ -59,7 +59,7 @@ struct Selection: Equatable { let cfi: String; let text: String; let point: CGPo
 
     init(book: Book) { self.book = book }
 
-    private var locationsFile: URL { FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("loc-\(book.id).json") }
+    private var locationsFile: URL { APIClient.locationsFile(id: book.id) }
 
     func makeWebView(file: URL) -> WKWebView {
         let cfg = WKWebViewConfiguration()
@@ -74,6 +74,12 @@ struct Selection: Equatable { let cfi: String; let text: String; let point: CGPo
         w.load(URLRequest(url: URL(string: "folio://app/reader.html")!))
         web = w
         return w
+    }
+
+    func teardown() {
+        flushProgress()
+        web?.configuration.userContentController.removeScriptMessageHandler(forName: "folio")
+        web = nil
     }
 
     func js(_ s: String) { web?.evaluateJavaScript(s, completionHandler: nil) }
@@ -124,13 +130,27 @@ struct Selection: Equatable { let cfi: String; let text: String; let point: CGPo
         saveTask = Task { [api, book] in
             try? await Task.sleep(for: .seconds(1.2))
             guard !Task.isCancelled, let api else { return }
-            struct P: Encodable { let locator: String; let percent: Double; let chapterIndex: Int; let chapterTitle: String; let chapterFraction: Double }
-            _ = try? await api.send("/api/books/\(book.id)/progress", method: "PUT", body: P(locator: l.cfi, percent: l.percent, chapterIndex: l.index, chapterTitle: l.chapterTitle, chapterFraction: l.frac), as: OK.self)
+            await Self.sendProgress(l, bookId: book.id, api: api)
         }
+    }
+
+    func flushProgress() {
+        guard saveTask != nil else { return }
+        saveTask?.cancel(); saveTask = nil
+        guard let l = loc, let api else { return }
+        let bookId = book.id
+        Task { await Self.sendProgress(l, bookId: bookId, api: api) }
+    }
+
+    private static func sendProgress(_ l: Location, bookId: String, api: APIClient) async {
+        struct P: Encodable { let locator: String; let percent: Double; let chapterIndex: Int; let chapterTitle: String; let chapterFraction: Double }
+        _ = try? await api.send("/api/books/\(bookId)/progress", method: "PUT", body: P(locator: l.cfi, percent: l.percent, chapterIndex: l.index, chapterTitle: l.chapterTitle, chapterFraction: l.frac), as: OK.self)
     }
 
     // Annotations
     static let colors: [String: String] = ["yellow": "#f2c94c", "green": "#6fcf97", "blue": "#56ccf2", "pink": "#f78fb3"]
+    static func colorHex(for name: String?) -> String { colors[name ?? "yellow"] ?? "#f2c94c" }
+    static func color(for name: String?) -> Color { Color(hex: UInt32(colorHex(for: name).dropFirst(), radix: 16) ?? 0xf2c94c) }
     func loadAnnotations() {
         Task {
             guard let api else { return }
@@ -140,15 +160,29 @@ struct Selection: Equatable { let cfi: String; let text: String; let point: CGPo
         }
     }
     private func draw(_ a: Annotation) {
-        js("folio.highlight({locator: \(Self.quote(a.locator)), id: \(Self.quote(a.id)), fill: '\(Self.colors[a.color ?? "yellow"] ?? "#f2c94c")'})")
+        js("folio.highlight({locator: \(Self.quote(a.locator)), id: \(Self.quote(a.id)), fill: '\(Self.colorHex(for: a.color))'})")
     }
     func highlight(color: String, note: String = "") {
-        guard let s = selection, let api else { return }
+        guard let s = selection, api != nil else { return }
         selection = nil; js("folio.clearSelection()")
+        highlight(selection: s, color: color, note: note)
+    }
+    func highlight(selection s: Selection, color: String, note: String = "") {
+        guard let api else { return }
         struct A: Encodable { let kind = "highlight"; let locator: String; let text: String; let color: String; let note: String; let chapterTitle: String }
         Task {
             if let a: Annotation = try? await api.send("/api/books/\(book.id)/annotations", method: "POST", body: A(locator: s.cfi, text: s.text, color: color, note: note, chapterTitle: loc?.chapterTitle ?? "")) {
                 annotations.append(a); draw(a)
+            }
+        }
+    }
+    func updateNote(_ a: Annotation, note: String) {
+        guard let api else { return }
+        struct A: Encodable { let id, kind, locator, text, note, color, chapterTitle: String; let createdAt: Double }
+        Task {
+            let body = A(id: a.id, kind: a.kind, locator: a.locator, text: a.text, note: note, color: a.color ?? "yellow", chapterTitle: a.chapter_title ?? "", createdAt: a.created_at)
+            if let updated: Annotation = try? await api.send("/api/books/\(book.id)/annotations", method: "POST", body: body) {
+                if let idx = annotations.firstIndex(where: { $0.id == a.id }) { annotations[idx] = updated }
             }
         }
     }
@@ -184,15 +218,16 @@ struct EPUBWebView: UIViewRepresentable {
 // MARK: - Reader view
 
 struct EPUBReaderView: View {
+    @Environment(\.colorScheme) private var systemScheme
     let book: Book; let forceRecap: Bool
-    var body: some View { DownloadGate(book: book) { file in EPUBReaderContent(book: book, file: file, forceRecap: forceRecap) } }
+    var body: some View { DownloadGate(book: book) { file in EPUBReaderContent(book: book, file: file, forceRecap: forceRecap, systemScheme: systemScheme) } }
 }
 
 private struct EPUBReaderContent: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var scheme
-    let book: Book; let file: URL; let forceRecap: Bool
+    @Environment(\.horizontalSizeClass) private var hSize
+    let book: Book; let file: URL; let forceRecap: Bool; let systemScheme: ColorScheme
     @StateObject private var model: EPUBModel
     @State private var prefs = ReaderPrefs.load()
     @State private var chrome = false
@@ -201,7 +236,11 @@ private struct EPUBReaderContent: View {
     @State private var speaking = false
     @State private var slider: Double?
     @State private var backCfi: String?
-    @State private var confirmRemove: Annotation?
+    @State private var selectedHighlight: Annotation?
+    @State private var pendingNoteSelection: Selection?
+    @State private var editingNoteHighlight: Annotation?
+    @State private var noteText = ""
+    @State private var hapticCount = 0
     @State private var scrubLabel = ""
     @State private var lookup: Lookup?
     @State private var showCharacters = false
@@ -209,13 +248,14 @@ private struct EPUBReaderContent: View {
     enum SheetKind: String, Identifiable { case toc, appearance, recap; var id: String { rawValue } }
     struct Lookup: Identifiable { let word: String; let context: String; var id: String { word } }
 
-    init(book: Book, file: URL, forceRecap: Bool) {
-        self.book = book; self.file = file; self.forceRecap = forceRecap
+    init(book: Book, file: URL, forceRecap: Bool, systemScheme: ColorScheme) {
+        self.book = book; self.file = file; self.forceRecap = forceRecap; self.systemScheme = systemScheme
         _model = StateObject(wrappedValue: EPUBModel(book: book))
     }
 
-    private var themeName: String { prefs.resolvedTheme(UIScreen.main.traitCollection.userInterfaceStyle == .dark ? .dark : .light) }
+    private var themeName: String { prefs.resolvedTheme(systemScheme) }
     private var theme: ReaderTheme { .named(themeName) }
+    private var capSingleColumn: Bool { hSize == .regular && prefs.spread == "none" }
 
     private func prefsJSON() -> String {
         var d: [String: Any] = ["theme": themeName, "font": prefs.font, "size": prefs.size, "lineHeight": prefs.lineHeight, "justify": prefs.justify, "flow": prefs.flow, "spread": prefs.spread,
@@ -230,7 +270,9 @@ private struct EPUBReaderContent: View {
             if prefs.texture { PaperTexture() }
             VStack(spacing: 0) {
                 Text(model.loc?.chapterTitle.isEmpty == false ? model.loc!.chapterTitle : book.title).font(.caption).foregroundStyle(theme.muted).lineLimit(1).frame(height: 34).padding(.horizontal, 60)
-                EPUBWebView(model: model, file: file).padding(.horizontal, CGFloat(prefs.margin) * 4)
+                EPUBWebView(model: model, file: file)
+                    .padding(.horizontal, CGFloat(prefs.margin) * 4)
+                    .frame(maxWidth: capSingleColumn ? 740 : .infinity)
                 footer.frame(height: 30)
             }
             .opacity(model.opened ? 1 : 0)
@@ -252,6 +294,7 @@ private struct EPUBReaderContent: View {
         .preferredColorScheme(theme.dark ? .dark : .light)
         .statusBarHidden(!chrome)
         .animation(.easeInOut(duration: 0.2), value: chrome)
+        .sensoryFeedback(.impact(flexibility: .soft), trigger: hapticCount)
         .sheet(item: $sheet) { k in
             switch k {
             case .toc: TOCSheet(model: model, onJump: jump)
@@ -261,11 +304,32 @@ private struct EPUBReaderContent: View {
         }
         .sheet(isPresented: $showCharacters) { CharactersSheet(book: book, api: app.api, chapterIndex: model.loc?.index, chapterFraction: model.loc?.frac) }
         .sheet(item: $lookup) { l in DefineSheet(word: l.word, context: l.context, api: app.api) }
-        .confirmationDialog("Remove this highlight?", isPresented: Binding(get: { confirmRemove != nil }, set: { if !$0 { confirmRemove = nil } }), presenting: confirmRemove) { a in
+        .confirmationDialog("Highlight", isPresented: Binding(get: { selectedHighlight != nil }, set: { if !$0 { selectedHighlight = nil } }), presenting: selectedHighlight) { a in
+            Button(a.note?.isEmpty == false ? "Edit note" : "Add note") {
+                noteText = a.note ?? ""
+                editingNoteHighlight = a
+            }
             Button("Remove highlight", role: .destructive) { model.remove(a) }
         } message: { a in Text(a.note?.isEmpty == false ? a.note! : a.text) }
+        .alert(editingNoteHighlight != nil ? "Edit note" : "Add a note", isPresented: Binding(
+            get: { pendingNoteSelection != nil || editingNoteHighlight != nil },
+            set: { if !$0 { pendingNoteSelection = nil; editingNoteHighlight = nil } }
+        )) {
+            TextField("Note", text: $noteText)
+            Button("Save") {
+                let text = noteText.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let sel = pendingNoteSelection {
+                    model.highlight(selection: sel, color: "yellow", note: text)
+                    hapticCount += 1
+                } else if let hl = editingNoteHighlight {
+                    model.updateNote(hl, note: text)
+                }
+                pendingNoteSelection = nil; editingNoteHighlight = nil
+            }
+            Button("Cancel", role: .cancel) { pendingNoteSelection = nil; editingNoteHighlight = nil }
+        }
         .onAppear(perform: setup)
-        .onDisappear { model.session?.stop(); model.speech.pause(); UIApplication.shared.isIdleTimerDisabled = false; OrientationLock.set("auto"); LiveActivityManager.shared.end() }
+        .onDisappear { model.teardown(); model.session?.stop(); model.speech.pause(); UIApplication.shared.isIdleTimerDisabled = false; OrientationLock.set("auto"); LiveActivityManager.shared.end() }
         .onChange(of: prefs.orientationLock) { _, v in OrientationLock.set(v) }
         .onChange(of: prefs) { _, p in
             p.save()
@@ -273,10 +337,11 @@ private struct EPUBReaderContent: View {
             model.speech.rate = p.rate; model.speech.voice = p.voice
             UIApplication.shared.isIdleTimerDisabled = p.keepAwake
         }
-        .onChange(of: scheme) { model.js("folio.setPrefs(\(prefsJSON()))") }
+        .onChange(of: systemScheme) { model.js("folio.setPrefs(\(prefsJSON()))") }
     }
 
     private func setup() {
+        guard model.session == nil else { return }
         model.api = app.api
         let s = SessionTracker(bookId: book.id, api: app.api); s.start(); model.session = s
         model.prefsJSON = { prefsJSON() }
@@ -284,7 +349,7 @@ private struct EPUBReaderContent: View {
         model.speech.onSentence = { [weak model] i in model?.js("folio.speakIndex(\(i))"); model?.session?.activity() }
         model.speech.onFinished = { [weak model] in model?.js("folio.sectionDone()") }
         model.onCenterTap = { chrome.toggle() }
-        model.onHighlightTap = { confirmRemove = $0 }
+        model.onHighlightTap = { selectedHighlight = $0 }
         model.onTurn = { dir in animateTurn(dir) }
         model.onRelocated = { l in LiveActivityManager.shared.update(percent: l.percent, detail: l.chapterTitle) }
         OrientationLock.set(prefs.orientationLock)
@@ -335,16 +400,31 @@ private struct EPUBReaderContent: View {
     private var chromeOverlay: some View {
         VStack(spacing: 0) {
             HStack(spacing: 4) {
-                iconButton("chevron.left") { dismiss() }
-                iconButton("list.bullet") { sheet = .toc }
+                iconButton("chevron.left", label: "Close") { dismiss() }
+                iconButton("list.bullet", label: "Contents") { sheet = .toc }
                 Spacer()
                 VStack(spacing: 0) { Text(book.title).font(Theme.display(15)).lineLimit(1); Text(book.authors).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
                 Spacer()
-                iconButton("sparkles") { sheet = .recap }
-                iconButton("person.2") { showCharacters = true }
-                iconButton(speaking ? "speaker.wave.2.fill" : "speaker.wave.2") { if speaking { stopSpeech() } else { speaking = true; toggleSpeech() } }
-                iconButton(model.bookmarkCfi != nil ? "bookmark.fill" : "bookmark") { model.toggleBookmark() }
-                iconButton("textformat.size") { sheet = .appearance }
+                if hSize == .regular {
+                    iconButton("sparkles", label: "Story so far") { sheet = .recap }
+                    iconButton("person.2", label: "Characters") { showCharacters = true }
+                    iconButton(speaking ? "speaker.wave.2.fill" : "speaker.wave.2", label: speaking ? "Stop reading aloud" : "Read aloud") { if speaking { stopSpeech() } else { speaking = true; toggleSpeech() } }
+                } else {
+                    Menu {
+                        Button { sheet = .recap } label: { Label("Story so far", systemImage: "sparkles") }
+                        Button { showCharacters = true } label: { Label("Characters", systemImage: "person.2") }
+                        Button { if speaking { stopSpeech() } else { speaking = true; toggleSpeech() } } label: {
+                            Label(speaking ? "Stop reading aloud" : "Read aloud", systemImage: speaking ? "speaker.wave.2.fill" : "speaker.wave.2")
+                        }
+                    } label: {
+                        Image(systemName: speaking ? "speaker.wave.2.fill" : "ellipsis.circle")
+                            .font(.system(size: 18)).frame(width: 40, height: 40)
+                    }.accessibilityLabel("Reading tools")
+                }
+                iconButton(model.bookmarkCfi != nil ? "bookmark.fill" : "bookmark", label: model.bookmarkCfi != nil ? "Remove bookmark" : "Bookmark") {
+                    model.toggleBookmark(); hapticCount += 1
+                }
+                iconButton("textformat.size", label: "Appearance") { sheet = .appearance }
             }
             .padding(.horizontal, 8).padding(.vertical, 6).background(.bar)
             Spacer()
@@ -368,16 +448,23 @@ private struct EPUBReaderContent: View {
         .foregroundStyle(theme.fg)
     }
 
-    private func iconButton(_ name: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: name).font(.system(size: 18)).frame(width: 40, height: 40) }
+    private func iconButton(_ name: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: name).font(.system(size: 18)).frame(width: 40, height: 40) }.accessibilityLabel(label)
     }
 
     private func selectionBar(_ s: Selection) -> some View {
         GeometryReader { g in
+            let webOffset = capSingleColumn ? max(0, (g.size.width - 740) / 2) : 0
             HStack(spacing: 8) {
                 ForEach(["yellow", "green", "blue", "pink"], id: \.self) { c in
-                    Button { model.highlight(color: c) } label: { Circle().fill(Color(hex: UInt32(EPUBModel.colors[c]!.dropFirst(), radix: 16) ?? 0)).frame(width: 26, height: 26).overlay(Circle().strokeBorder(.white.opacity(0.3), lineWidth: 2)) }
+                    Button { model.highlight(color: c); hapticCount += 1 } label: { Circle().fill(EPUBModel.color(for: c)).frame(width: 26, height: 26).overlay(Circle().strokeBorder(.white.opacity(0.3), lineWidth: 2)) }
+                        .accessibilityLabel("Highlight \(c)")
                 }
+                Button {
+                    let sel = s; model.selection = nil; model.js("folio.clearSelection()")
+                    noteText = ""; pendingNoteSelection = sel
+                } label: { Image(systemName: "note.text.badge.plus").frame(width: 30, height: 26) }
+                    .accessibilityLabel("Highlight with note")
                 if s.text.split(separator: " ").count <= 4 {
                     Button {
                         let sel = s; model.selection = nil
@@ -386,9 +473,10 @@ private struct EPUBReaderContent: View {
                     } label: { Text("Define").font(.footnote.weight(.semibold)).padding(.horizontal, 6).frame(height: 26) }
                 }
                 Button { UIPasteboard.general.string = s.text; model.selection = nil; model.js("folio.clearSelection()") } label: { Image(systemName: "doc.on.doc").frame(width: 30, height: 26) }
+                    .accessibilityLabel("Copy")
             }
             .padding(8).background(Color(hex: 0x1e1f23), in: Capsule()).foregroundStyle(.white).shadow(radius: 10)
-            .position(x: min(max(s.point.x + CGFloat(prefs.margin) * 4, 120), g.size.width - 120), y: max(s.point.y + 34 - 30, 40))
+            .position(x: min(max(s.point.x + webOffset + CGFloat(prefs.margin) * 4, 150), max(150, g.size.width - 150)), y: max(s.point.y + 34 - 30, 40))
         }
     }
 }
@@ -422,7 +510,7 @@ struct TOCSheet: View {
                     ForEach(hls) { a in
                         Button { onJump(a.locator) } label: {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(a.text).font(.system(.body, design: .serif)).padding(.leading, 10).overlay(alignment: .leading) { Rectangle().fill(Color(hex: UInt32(EPUBModel.colors[a.color ?? "yellow"]!.dropFirst(), radix: 16) ?? 0)).frame(width: 3) }
+                                Text(a.text).font(.system(.body, design: .serif)).padding(.leading, 10).overlay(alignment: .leading) { Rectangle().fill(EPUBModel.color(for: a.color)).frame(width: 3) }
                                 if let n = a.note, !n.isEmpty { Text(n).font(.caption).foregroundStyle(.secondary) }
                                 Text(a.chapter_title ?? "").font(.caption2).foregroundStyle(.tertiary)
                             }.foregroundStyle(.primary)

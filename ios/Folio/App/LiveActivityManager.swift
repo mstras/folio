@@ -31,8 +31,20 @@ import ActivityKit
     }
 
     func end() {
-        guard let a = activity else { return }
+        let current = activity
         activity = nil; state = nil
-        Task { await a.end(nil, dismissalPolicy: .immediate) }
+        let all = Activity<ReadingActivityAttributes>.activities
+        Task {
+            if let current { await current.end(nil, dismissalPolicy: .immediate) }
+            for a in all where a.id != current?.id { await a.end(nil, dismissalPolicy: .immediate) }
+        }
+    }
+
+    /// Removes stale Live Activities left behind if the app was terminated while reading.
+    func cleanupOrphans() {
+        guard activity == nil else { return }
+        let stale = Activity<ReadingActivityAttributes>.activities
+        guard !stale.isEmpty else { return }
+        Task { for a in stale { await a.end(nil, dismissalPolicy: .immediate) } }
     }
 }

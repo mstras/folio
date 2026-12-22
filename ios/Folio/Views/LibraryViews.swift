@@ -228,24 +228,41 @@ struct BookDetailSheet: View {
                     if let s = entry.series, !s.isEmpty { Text("\(s)\(entry.seriesIndex.map { $0.isEmpty ? "" : " · Book \($0)" } ?? "")").font(.subheadline.weight(.medium)).foregroundStyle(Theme.accent) }
                 }
                 if let error { Text(error).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center) }
-                if entry.readable {
+                if model.isLocal && entry.format == "cbr" {
+                    Label("CBR comics require a Folio server. Convert to CBZ or connect a server.", systemImage: "server.rack")
+                        .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        .padding(12).background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
+                } else if entry.readable {
                     Button {
                         busy = true; error = nil
                         Task {
-                            do { dismiss(); try await Task.sleep(for: .milliseconds(350)); try await model.open(entry: entry) }
-                            catch { self.error = error.localizedDescription }
+                            do {
+                                if let book = try await model.prepare(entry: entry) {
+                                    dismiss()
+                                    try? await Task.sleep(for: .milliseconds(350))
+                                    model.openBook = .init(book: book)
+                                }
+                            } catch { self.error = error.localizedDescription }
                             busy = false
                         }
                     } label: {
                         HStack { if busy { ProgressView().tint(.black) }; Label(entry.format == "audio" ? "Listen" : (entry.percent ?? 0) > 0 ? "Continue reading" : "Read now", systemImage: entry.format == "audio" ? "headphones" : "book").bold() }
                             .frame(maxWidth: 280).padding(.vertical, 14)
                     }.background(Theme.accent, in: Capsule()).foregroundStyle(.black).disabled(busy)
+                    if let bid = entry.bookId, let fmt = entry.format, !fmt.isEmpty,
+                       FileManager.default.fileExists(atPath: APIClient.localFile(id: bid, format: fmt).path) {
+                        Label("Downloaded for offline reading", systemImage: "arrow.down.circle.fill")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 } else {
                     Text("This format isn't supported yet.").foregroundStyle(.secondary)
                 }
-                let formats = Array(Set((entry.acquisitions ?? []).compactMap(\.format))).sorted()
-                if !formats.isEmpty || !(entry.categories ?? []).isEmpty {
-                    HStack { ForEach(formats + (entry.categories ?? []).prefix(3), id: \.self) { Text($0.count <= 5 ? $0.uppercased() : $0).font(.caption.weight(.medium)).padding(.horizontal, 10).padding(.vertical, 5).background(Theme.card, in: Capsule()) } }
+                let formats = Array(Set((entry.acquisitions ?? []).compactMap(\.format).filter { !$0.isEmpty })).sorted()
+                let tags = formats + (entry.categories ?? []).prefix(3).filter { !formats.contains($0) }
+                if !tags.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack { ForEach(tags, id: \.self) { Text($0.count <= 5 ? $0.uppercased() : $0).font(.caption.weight(.medium)).padding(.horizontal, 10).padding(.vertical, 5).background(Theme.card, in: Capsule()) } }
+                    }
                 }
                 if let s = entry.summary, !s.isEmpty { Text(s).foregroundStyle(.secondary).lineSpacing(4).frame(maxWidth: .infinity, alignment: .leading) }
             }.padding(24)

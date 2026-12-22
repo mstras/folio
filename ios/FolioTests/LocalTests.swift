@@ -228,4 +228,95 @@ final class LocalTests: XCTestCase {
         XCTAssertEqual(s.days.count, 365)
         XCTAssertEqual(s.totalMinutes, 50)
     }
+
+    func testMalformedZipThrowsInsteadOfCrashing() {
+        XCTAssertThrowsError(try ZipReader(data: Data("not a zip".utf8)))
+        // Valid EOCD signature pointing past end of buffer
+        var bad = Data(count: 22)
+        bad[0] = 0x50; bad[1] = 0x4b; bad[2] = 0x05; bad[3] = 0x06
+        bad[10] = 1 // 1 entry
+        bad[16] = 0xff; bad[17] = 0xff // out-of-range central directory offset
+        XCTAssertThrowsError(try ZipReader(data: bad))
+        XCTAssertThrowsError(try ZipReader.inflate(Data([0x00]), size: -1))
+        XCTAssertThrowsError(try ZipReader.inflate(Data([0x00]), size: ZipReader.maxEntryBytes + 1))
+    }
+
+    func testAudiobookshelfLabelAndSummaryDecoding() {
+        let abs = Source(id: 1, name: "Audio", type: "audiobookshelf", url: "https://abs.example.com")
+        XCTAssertEqual(abs.typeLabel, "Audiobookshelf")
+        let ref = LibraryRef(id: 1, type: "audiobookshelf", url: "https://abs.example.com/abs/", username: "", password: "tok")
+        let item: JSON = [
+            "id": "li_1",
+            "media": [
+                "duration": 3600,
+                "metadata": ["title": "Storm &amp; Tide", "description": "<p>Salt &amp; wind &mdash; a voyage.</p>", "authorName": "Wren Hallam"]
+            ]
+        ]
+        let e = ABS.entry(ref, item)
+        XCTAssertEqual(e.format, "audio")
+        XCTAssertEqual(e.summary, "Salt & wind — a voyage.")
+        XCTAssertEqual(e.cover, "https://abs.example.com/abs/api/items/li_1/cover?width=480")
+    }
+
+    func testStrictSchemeAndHighlightFallback() async {
+        let ref = LibraryRef(id: 1, type: "generic", url: "https://books.example.com/opds", username: "", password: "")
+        XCTAssertThrowsError(try OPDS.request(ref, "httpx://books.example.com/opds"))
+        XCTAssertThrowsError(try OPDS.request(ref, "file:///etc/passwd"))
+        let fallback = await EPUBModel.colorHex(for: "unknown-color")
+        XCTAssertEqual(fallback, "#f2c94c")
+        let empty = await EPUBModel.colorHex(for: "")
+        XCTAssertEqual(empty, "#f2c94c")
+    }
+
+    func testNormalizeLibraryURLAndLinkOrCopy() throws {
+        XCTAssertEqual(normalizeLibraryURL("HTTPS://Books.Example.com/opds/"), "https://books.example.com/opds")
+        XCTAssertEqual(normalizeLibraryURL("https://books.example.com/opds"), "https://books.example.com/opds")
+        XCTAssertEqual(normalizeLibraryURL("http://192.168.1.50:8080/"), "http://192.168.1.50:8080")
+
+        let d = tempDir()
+        let src = d.appendingPathComponent("a.epub"), dst = d.appendingPathComponent("b.epub")
+        try Data("book-bytes".utf8).write(to: src)
+        APIClient.linkOrCopy(from: src, to: dst)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: src.path), "source file stays intact")
+        XCTAssertEqual(try Data(contentsOf: dst), Data("book-bytes".utf8))
+    }
+
+    func testImportFromServerMergesWithoutDuplicates() async throws {
+        let be = backend()
+        let json = """
+        {
+          "sources": [{"id": 1, "name": "Calibre", "type": "calibre-web", "url": "https://books.example.com/opds/", "username": "me", "password": ""}],
+          "books": [{
+            "id": "srvbook1", "sourceId": 1, "title": "The Harbour Light", "authors": "Wren Hallam",
+            "acqHref": "https://books.example.com/download/1.epub", "acqType": "application/epub+zip", "format": "epub",
+            "addedAt": 1000, "lastOpened": 5000, "finishedAt": 0, "archivedAt": 0,
+            "locator": "epubcfi(/6/8)", "percent": 0.6, "chapterIndex": 4, "chapterTitle": "Fog", "chapterFraction": 0.5, "progressAt": 5000
+          }],
+          "sessions": [{"id": "sess1", "bookId": "srvbook1", "day": "2026-12-16", "startedAt": 4000, "seconds": 900, "pages": 12, "percentStart": 0.4, "percentEnd": 0.6, "mode": "read"}],
+          "annotations": [{"id": "ann1", "bookId": "srvbook1", "kind": "highlight", "locator": "epubcfi(/6/8)", "text": "The bell rang.", "note": "Key clue", "color": "blue", "chapterTitle": "Fog", "createdAt": 4500}],
+          "settings": {"dailyGoalMinutes": 35, "yearlyGoalBooks": 30, "recapMode": "auto", "recapMinBreakHours": 4}
+        }
+        """
+        let export = try JSONDecoder().decode(ServerExport.self, from: Data(json.utf8))
+        let r1 = await be.importFromServer(export)
+        XCTAssertEqual(r1.libraries, 1)
+        XCTAssertEqual(r1.books, 1)
+        XCTAssertEqual(r1.sessions, 1)
+        XCTAssertEqual(r1.annotations, 1)
+
+        let summary = await be.localSummary()
+        XCTAssertEqual(summary.libraries, 1)
+        XCTAssertEqual(summary.books, 1)
+
+        // Importing again matches existing library by normalized URL and doesn't duplicate it
+        let r2 = await be.importFromServer(export)
+        XCTAssertEqual(r2.libraries, 0)
+        let reading: [Book] = try await call(be, "GET", "/api/books?status=reading")
+        XCTAssertEqual(reading.count, 1)
+        XCTAssertEqual(reading[0].progress.percent, 0.6, accuracy: 0.0001)
+        let anns: [Annotation] = try await call(be, "GET", "/api/books/\(reading[0].id)/annotations")
+        XCTAssertEqual(anns.first?.note, "Key clue")
+        let settings: ServerSettings = try await call(be, "GET", "/api/settings")
+        XCTAssertEqual(settings.dailyGoalMinutes, 35)
+    }
 }

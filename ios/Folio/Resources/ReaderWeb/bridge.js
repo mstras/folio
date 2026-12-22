@@ -61,10 +61,18 @@ a,a *{color:${link}!important}img,svg{max-width:100%!important;height:auto}
     if (window.__ttsContinue) { window.__ttsContinue = false; setTimeout(() => folio.sentences(), 300); }
   }
 
+  function applyHighlightTheme(p) {
+    const dark = (THEMES[p.theme] || THEMES.paper)[2] === 'dark';
+    let st = document.getElementById('folio-hl-theme');
+    if (!st) { st = document.createElement('style'); st.id = 'folio-hl-theme'; document.head.appendChild(st); }
+    st.textContent = `.folio-hl, .folio-hl rect { mix-blend-mode: ${dark ? 'screen' : 'multiply'} !important; fill-opacity: ${dark ? '0.32' : '0.35'} !important; }`;
+  }
+
   window.folio = {
     async open(o) {
       try {
         prefs = o.prefs;
+        applyHighlightTheme(prefs);
         const buf = await (await fetch(o.url)).arrayBuffer();
         book = ePub(buf);
         rendition = book.renderTo('viewer', { width: '100%', height: '100%', flow: prefs.flow === 'scrolled' ? 'scrolled-doc' : 'paginated', spread: prefs.spread === 'none' ? 'none' : 'auto', minSpreadWidth: 900, allowScriptedContent: false });
@@ -91,6 +99,7 @@ a,a *{color:${link}!important}img,svg{max-width:100%!important;height:auto}
     displayPercent(p) { if (book.locations.length()) rendition.display(book.locations.cfiFromPercentage(p)); },
     setPrefs(p) {
       const old = prefs; prefs = p;
+      applyHighlightTheme(p);
       rendition.getContents().forEach(apply);
       rendition.themes.fontSize(sizeFor(p) + '%');
       if (old.flow !== p.flow) rendition.flow(p.flow === 'scrolled' ? 'scrolled-doc' : 'paginated');
@@ -98,7 +107,10 @@ a,a *{color:${link}!important}img,svg{max-width:100%!important;height:auto}
       const cfi = loc && loc.cfi;
       setTimeout(async () => { rendition.resize(); if (cfi) await rendition.display(cfi); await Promise.all(rendition.getContents().map(c => c.document.fonts.ready)); rendition.resize(); if (cfi) rendition.display(cfi); }, 60);
     },
-    highlight(a) { try { rendition.annotations.highlight(a.locator, { id: a.id }, () => post('highlightTapped', { id: a.id }), 'folio-hl', { fill: a.fill, 'fill-opacity': '0.35', 'mix-blend-mode': 'multiply' }); } catch (e) {} },
+    highlight(a) {
+      const dark = (THEMES[prefs.theme] || THEMES.paper)[2] === 'dark';
+      try { rendition.annotations.highlight(a.locator, { id: a.id }, () => post('highlightTapped', { id: a.id }), 'folio-hl', { fill: a.fill, 'fill-opacity': dark ? '0.32' : '0.35', 'mix-blend-mode': dark ? 'screen' : 'multiply' }); } catch (e) {}
+    },
     removeHighlight(cfi) { try { rendition.annotations.remove(cfi, 'highlight'); } catch (e) {} },
     clearSelection() { rendition.getContents().forEach(c => c.window.getSelection().removeAllRanges()); },
     // Read-aloud: collect sentences from the current location to the end of the section
@@ -137,9 +149,21 @@ a,a *{color:${link}!important}img,svg{max-width:100%!important;height:auto}
       try { const cfi = book.locations.cfiFromPercentage(p); const idx = book.spine.get(cfi).index; const ch = toc.slice().reverse().find(t => t.index != null && t.index <= idx); return ch ? ch.label : ''; } catch (e) { return ''; }
     },
     sentenceAround(cfi) {
-      try { const c = rendition.getContents()[0]; const r = c.range(cfi); const el = r.startContainer.parentElement.closest('p,li,blockquote,div'); return el ? el.textContent.slice(0, 400) : ''; } catch (e) { return ''; }
+      for (const c of rendition.getContents()) {
+        try {
+          const r = c.range(cfi); if (!r) continue;
+          const node = r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement;
+          const el = node && node.closest('p,li,blockquote,div');
+          if (el) return el.textContent.slice(0, 400);
+        } catch (e) {}
+      }
+      return '';
     },
-    isBookmarked(cfis) { if (!loc) return null; const C = new ePub.CFI(); return cfis.find(c => C.compare(c, loc.cfi) >= 0 && (!loc.endCfi || C.compare(c, loc.endCfi) <= 0)) || null; },
+    isBookmarked(cfis) {
+      if (!loc) return null;
+      const C = new ePub.CFI();
+      return cfis.find(c => { try { return C.compare(c, loc.cfi) >= 0 && (!loc.endCfi || C.compare(c, loc.endCfi) <= 0); } catch (e) { return false; } }) || null;
+    },
   };
   function ensureHlStyle(doc) { if (doc.getElementById('folio-hl-style')) return; const s = doc.createElement('style'); s.id = 'folio-hl-style'; s.textContent = '::highlight(folio-tts){background-color:rgba(234,165,60,.38)}'; doc.head.appendChild(s); }
   function rangeFor(el, start, end) {

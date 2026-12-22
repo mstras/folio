@@ -49,7 +49,7 @@ struct StatsView: View {
             VStack(alignment: .leading, spacing: 12) {
                 SectionHeader(title: "This week") { Text(formatMinutes(s.week.reduce(0) { $0 + $1.minutes })).foregroundStyle(.secondary) }
                 Chart(s.week) { d in
-                    BarMark(x: .value("Day", String(weekday(d.day).prefix(1))), y: .value("Minutes", d.minutes))
+                    BarMark(x: .value("Day", weekday(d.day)), y: .value("Minutes", d.minutes))
                         .foregroundStyle(d.minutes >= s.today.goal ? Theme.accent : Color.secondary.opacity(0.35)).cornerRadius(6)
                     RuleMark(y: .value("Goal", s.today.goal)).foregroundStyle(Theme.accent.opacity(0.4)).lineStyle(.init(lineWidth: 1, dash: [4, 4]))
                 }.frame(height: 150).chartYAxis(.hidden)
@@ -92,14 +92,15 @@ struct StatsView: View {
             }
         }
     }
+    private static let dayFmt: DateFormatter = {
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.locale = .init(identifier: "en_US_POSIX"); return f
+    }()
     func weekday(_ day: String) -> String {
-        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.locale = .init(identifier: "en_US_POSIX")
-        guard let d = f.date(from: day) else { return "" }
+        guard let d = Self.dayFmt.date(from: day) else { return day }
         return d.formatted(.dateTime.weekday(.abbreviated))
     }
     func leadingPad(_ s: Stats) -> Int {
-        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.locale = .init(identifier: "en_US_POSIX")
-        guard let first = s.days.first, let d = f.date(from: first.day) else { return 0 }
+        guard let first = s.days.first, let d = Self.dayFmt.date(from: first.day) else { return 0 }
         return Calendar(identifier: .gregorian).component(.weekday, from: d) - 1
     }
     func heat(_ m: Int) -> Color { m <= 0 ? Color.secondary.opacity(0.15) : m < 10 ? Theme.accent.opacity(0.3) : m < 25 ? Theme.accent.opacity(0.55) : m < 50 ? Theme.accent.opacity(0.8) : Theme.accent }

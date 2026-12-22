@@ -90,8 +90,10 @@ final class APIClient: @unchecked Sendable {
     // MARK: - Files
 
     static var booksDir: URL {
-        let d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Books", isDirectory: true)
+        var d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Books", isDirectory: true)
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        var values = URLResourceValues(); values.isExcludedFromBackup = true
+        try? d.setResourceValues(values)
         return d
     }
     static func localFile(for book: Book) -> URL { localFile(id: book.id, format: book.format) }
@@ -99,11 +101,63 @@ final class APIClient: @unchecked Sendable {
         let ext = format == "audio" ? "m4b" : format
         return booksDir.appendingPathComponent("\(id).\(ext)")
     }
+    static func locationsFile(id: String) -> URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("loc-\(id).json")
+    }
+    static func isDownloaded(_ book: Book) -> Bool {
+        let p = localFile(for: book).path
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: p),
+              let size = attrs[.size] as? NSNumber else { return false }
+        return size.int64Value > 0
+    }
+    /// Hard-links a file on APFS (zero extra space, keeps source intact) with copy fallback.
+    static func linkOrCopy(from old: URL, to new: URL) {
+        let fm = FileManager.default
+        guard old != new, fm.fileExists(atPath: old.path), !fm.fileExists(atPath: new.path) else { return }
+        if (try? fm.linkItem(at: old, to: new)) == nil {
+            try? fm.copyItem(at: old, to: new)
+        }
+    }
+    static func removeLocalFile(for book: Book) {
+        let fm = FileManager.default
+        try? fm.removeItem(at: localFile(for: book))
+        try? fm.removeItem(at: locationsFile(id: book.id))
+        let pages = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Local/pages/\(book.id)", isDirectory: true)
+        try? fm.removeItem(at: pages)
+    }
+    static func downloadedStorageBytes() -> Int64 {
+        let fm = FileManager.default
+        let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        let dirs = [booksDir, caches.appendingPathComponent("Local/pages", isDirectory: true)]
+        var total: Int64 = 0
+        for d in dirs {
+            guard let it = fm.enumerator(at: d, includingPropertiesForKeys: [.fileSizeKey], options: [.skipsHiddenFiles]) else { continue }
+            for case let u as URL in it {
+                if let sz = try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize { total += Int64(sz) }
+            }
+        }
+        return total
+    }
+    static func clearDownloadedBooks() {
+        let fm = FileManager.default
+        let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        if let items = try? fm.contentsOfDirectory(at: booksDir, includingPropertiesForKeys: nil) {
+            for u in items { try? fm.removeItem(at: u) }
+        }
+        try? fm.removeItem(at: caches.appendingPathComponent("Local/pages", isDirectory: true))
+    }
+    static func clearImageCache() {
+        let fm = FileManager.default
+        let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        try? fm.removeItem(at: caches.appendingPathComponent("Local/img", isDirectory: true))
+    }
 
     /// Downloads the book file once and keeps it for offline reading.
     func download(_ book: Book, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         let dest = Self.localFile(for: book)
-        if FileManager.default.fileExists(atPath: dest.path) { return dest }
+        if Self.isDownloaded(book) { return dest }
+        try? FileManager.default.removeItem(at: dest)
         if let local {
             try await local.download(bookId: book.id, to: dest, progress: progress)
             progress(1)
@@ -121,14 +175,44 @@ final class APIClient: @unchecked Sendable {
 final class DownloadTask: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     let request: URLRequest
     let progress: @Sendable (Double) -> Void
+    private let lock = NSLock()
     private var continuation: CheckedContinuation<URL, Error>?
+    private var session: URLSession?
+    private var task: URLSessionDownloadTask?
+    private var cancelled = false
+
     init(request: URLRequest, progress: @escaping @Sendable (Double) -> Void) { self.request = request; self.progress = progress }
 
     func run() async throws -> URL {
-        try await withCheckedThrowingContinuation { c in
-            continuation = c
-            let s = URLSession(configuration: .default, delegate: self, delegateQueue: nil)
-            s.downloadTask(with: request).resume()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { c in
+                lock.lock()
+                if cancelled {
+                    lock.unlock()
+                    c.resume(throwing: CancellationError())
+                    return
+                }
+                continuation = c
+                let s = URLSession(configuration: .default, delegate: self, delegateQueue: nil)
+                let t = s.downloadTask(with: request)
+                session = s
+                task = t
+                lock.unlock()
+                t.resume()
+            }
+        } onCancel: {
+            lock.lock()
+            cancelled = true
+            let t = task
+            let s = session
+            let c = continuation
+            continuation = nil
+            task = nil
+            session = nil
+            lock.unlock()
+            t?.cancel()
+            s?.invalidateAndCancel()
+            c?.resume(throwing: CancellationError())
         }
     }
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData _: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
@@ -142,9 +226,18 @@ final class DownloadTask: NSObject, URLSessionDownloadDelegate, @unchecked Senda
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         if let error { finish(.failure(error)) }
+        else { finish(.failure(APIError.server("Download ended without a file"))) }
         session.finishTasksAndInvalidate()
     }
-    private func finish(_ r: Result<URL, Error>) { continuation?.resume(with: r); continuation = nil }
+    private func finish(_ r: Result<URL, Error>) {
+        lock.lock()
+        let c = continuation
+        continuation = nil
+        task = nil
+        session = nil
+        lock.unlock()
+        c?.resume(with: r)
+    }
 }
 
 /// Minimal Keychain storage. `synchronizable` items follow the user through iCloud Keychain.

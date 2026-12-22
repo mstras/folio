@@ -35,19 +35,21 @@ targets:
         CFBundleDisplayName: Folio
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        UILaunchScreen: { UIColorName: "" }
+        UILaunchScreen: {}
         UIBackgroundModes: [audio]
         NSAppTransportSecurity: { NSAllowsArbitraryLoads: true }   # allow plain-http servers on your LAN
+        NSLocalNetworkUsageDescription: "Folio connects to your self-hosted Folio, OPDS, Audiobookshelf, or Ollama servers on your local network."
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         CFBundleURLTypes: [{ CFBundleURLName: com.strasserco.folio, CFBundleURLSchemes: [folio] }]
         ITSAppUsesNonExemptEncryption: false
         NSSupportsLiveActivities: true
         UIApplicationSceneManifest:
-          UIApplicationSupportsMultipleScenes: false
+          UIApplicationSupportsMultipleScenes: true
           UISceneConfigurations:
             CPTemplateApplicationSceneSessionRoleApplication:
               - UISceneConfigurationName: CarPlay
+                UISceneClassName: CPTemplateApplicationScene
                 UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).CarPlaySceneDelegate
     settings:
       base:

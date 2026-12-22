@@ -197,7 +197,8 @@ extension LocalBackend {
 
     func readContext(_ b: LBook, chapterIndex: Int, chapterFraction: Double, job: String) async throws -> String {
         let file = try await ensureFile(b.id)
-        let units = try BookText.units(file: file, format: b.format)
+        let format = b.format
+        let units = try await Task.detached(priority: .userInitiated) { try BookText.units(file: file, format: format) }.value
         let idx = max(0, chapterIndex), frac = min(1, max(0, chapterFraction))
         let before = Array(units.prefix(idx))
         let current = idx < units.count ? TextUnit(index: idx, title: units[idx].title, text: Self.cutAtFraction(units[idx].text, frac)) : nil
@@ -273,6 +274,7 @@ extension LocalBackend {
     private static func posKey(_ i: Int, _ f: Double) -> String { "\(max(0, i)):\(Int(min(1, max(0, f)) * 20))" }
 
     private func run(_ key: String, work: @escaping @Sendable (String) async throws -> String) -> String {
+        if jobs.count > 50 { jobs = jobs.filter { $0.value.status == "running" } }
         let id = UUID().uuidString.lowercased()
         if let hit = store.cached(key) { jobs[id] = RecapJob(status: "done", done: 1, total: 1, stage: nil, result: hit, error: nil); return id }
         jobs[id] = RecapJob(status: "running", done: 0, total: 1, stage: "Reading the book…", result: nil, error: nil)

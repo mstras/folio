@@ -9,6 +9,7 @@ struct ConnectView: View {
     @State private var iCloud = CloudSync.signedIn
     @State private var busy = false
     @State private var error: String?
+    @State private var localSummary: (libraries: Int, books: Int) = (0, 0)
 
     enum Step { case choose, server, device }
 
@@ -16,25 +17,38 @@ struct ConnectView: View {
         ZStack {
             Theme.background.ignoresSafeArea()
             RadialGradient(colors: [Theme.accent.opacity(0.22), .clear], center: .top, startRadius: 0, endRadius: 420).ignoresSafeArea()
-            VStack(spacing: 18) {
-                FolioMark().frame(width: 72, height: 72)
-                Text("Folio").font(Theme.display(40))
-                switch step {
-                case .choose: choose
-                case .device: device
-                case .server: serverForm
+            ScrollView {
+                VStack(spacing: 18) {
+                    FolioMark().frame(width: 72, height: 72)
+                    Text("Folio").font(Theme.display(40))
+                    switch step {
+                    case .choose: choose
+                    case .device: device
+                    case .server: serverForm
+                    }
+                    if let error { Text(error).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center) }
                 }
-                if let error { Text(error).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center) }
+                .padding(28).frame(maxWidth: 440)
+                .frame(maxWidth: .infinity)
+                .animation(.snappy, value: step)
             }
-            .padding(28).frame(maxWidth: 440)
-            .animation(.snappy, value: step)
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollDismissesKeyboard(.interactively)
         }
+        .task { localSummary = await LocalBackend.shared.localSummary() }
+    }
+
+    private var hasExistingLocal: Bool { localSummary.libraries > 0 || localSummary.books > 0 }
+    private var existingLocalLine: String {
+        let libs = "\(localSummary.libraries) \(localSummary.libraries == 1 ? "library" : "libraries")"
+        let bks = "\(localSummary.books) \(localSummary.books == 1 ? "book" : "books")"
+        return "Your existing on-device library (\(libs), \(bks)) is ready to resume."
     }
 
     private var choose: some View {
         VStack(spacing: 12) {
             Text("Your OPDS and Audiobookshelf libraries, beautifully.").foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.bottom, 8)
-            option(icon: "iphone", title: "Use on this device", detail: "Add your libraries right here. Keep your progress on this device or sync it with iCloud. No server needed.") { step = .device }
+            option(icon: "iphone", title: "Use on this device", detail: hasExistingLocal ? existingLocalLine : "Add your libraries right here. Keep your progress on this device or sync it with iCloud. No server needed.") { step = .device }
             option(icon: "server.rack", title: "Connect to a Folio server", detail: "Use your self-hosted Folio server to sync with the web app and your other devices.") { step = .server }
         }
     }
@@ -57,7 +71,7 @@ struct ConnectView: View {
 
     private var device: some View {
         VStack(spacing: 14) {
-            Text("Folio will talk to your libraries directly from this \(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone").").foregroundStyle(.secondary).multilineTextAlignment(.center)
+            Text(hasExistingLocal ? existingLocalLine : "Folio will talk to your libraries directly from this \(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone").").foregroundStyle(.secondary).multilineTextAlignment(.center)
             VStack(alignment: .leading, spacing: 6) {
                 Toggle("Sync with iCloud", isOn: $iCloud).disabled(!CloudSync.signedIn).tint(Theme.accent)
                 Text(CloudSync.signedIn
@@ -66,7 +80,7 @@ struct ConnectView: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
             .padding(16).background(Theme.card, in: RoundedRectangle(cornerRadius: 16))
-            primary("Get started") { await model.startLocal(iCloud: iCloud && CloudSync.signedIn) }
+            primary(hasExistingLocal ? "Resume on this device" : "Get started") { await model.startLocal(iCloud: iCloud && CloudSync.signedIn) }
             back
         }
     }
@@ -78,7 +92,7 @@ struct ConnectView: View {
                 .padding(14).background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
             SecureField("Password (if you set one)", text: $password)
                 .padding(14).background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
-            primary("Connect", disabled: server.isEmpty) { try await model.connect(server: server, password: password) }
+            primary("Connect", disabled: server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) { try await model.connect(server: server, password: password) }
             back
         }
     }

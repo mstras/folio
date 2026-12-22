@@ -3,6 +3,7 @@ import SwiftUI
 struct HomeView: View {
     @Environment(AppModel.self) private var model
     @State private var detail: Entry?
+    @State private var addingLibrary = false
 
     private var greeting: String {
         let h = Calendar.current.component(.hour, from: .now)
@@ -13,6 +14,7 @@ struct HomeView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 34) {
                 header
+                if let e = model.error { errorBanner(e) }
                 if !model.isConnected || (model.sources.isEmpty && !model.loading) {
                     emptyState
                 } else {
@@ -21,7 +23,6 @@ struct HomeView: View {
                     librariesSection
                     keepReading
                 }
-                if let e = model.error { Text(e).font(.footnote).foregroundStyle(.red) }
             }
             .padding(.horizontal, 20).padding(.vertical, 12)
         }
@@ -29,7 +30,19 @@ struct HomeView: View {
         .refreshable { await model.refresh(force: true) }
         .toolbar(.hidden, for: .navigationBar)
         .sheet(item: $detail) { BookDetailSheet(entry: $0) }
+        .sheet(isPresented: $addingLibrary) { SourceEditor(draft: SourceDraft()) }
         .navigationDestination(for: FeedRoute.self) { FeedView(route: $0) }
+    }
+
+    private func errorBanner(_ message: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red).padding(.top, 2)
+            Text(message).font(.footnote).foregroundStyle(.primary).frame(maxWidth: .infinity, alignment: .leading)
+            Button("Retry") { Task { await model.refresh(force: true) } }.font(.footnote.weight(.semibold))
+            Button { model.error = nil } label: { Image(systemName: "xmark").font(.caption.weight(.semibold)).foregroundStyle(.secondary) }
+                .accessibilityLabel("Dismiss error")
+        }
+        .card(padding: 12, radius: 14)
     }
 
     private var header: some View {
@@ -113,11 +126,15 @@ struct HomeView: View {
     }
 
     private var emptyState: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            FolioMark().frame(width: 52, height: 52).padding(.bottom, 6)
+        VStack(alignment: .leading, spacing: 12) {
+            FolioMark().frame(width: 52, height: 52).padding(.bottom, 4)
             Text("WELCOME TO FOLIO").font(.caption.weight(.semibold)).kerning(1.2).foregroundStyle(.secondary)
             Text("Connect your first library").font(Theme.display(26))
-            Text("Add your Calibre-Web, Komga or Kavita OPDS address in Settings and your newest books will show up here.").foregroundStyle(.secondary)
+            Text("Add your Calibre-Web, Komga, Kavita, Audiobookshelf, or OPDS library and your newest books will show up here.").foregroundStyle(.secondary)
+            Button { addingLibrary = true } label: {
+                Label("Add library", systemImage: "plus").font(.subheadline.bold()).padding(.horizontal, 18).padding(.vertical, 11)
+            }
+            .background(Theme.accent, in: Capsule()).foregroundStyle(.black).padding(.top, 4)
         }.frame(maxWidth: .infinity, alignment: .leading).card(padding: 24, radius: 28)
     }
 }
@@ -186,7 +203,10 @@ struct HeroCard: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(Theme.line))
-        .task(id: book.coverUrl) { if let api = model.api, !book.coverUrl.isEmpty { bg = await ImageCache.shared.image(book.coverUrl, api: api) } }
+        .task(id: book.coverUrl) {
+            guard let api = model.api, !book.coverUrl.isEmpty else { bg = nil; return }
+            bg = await ImageCache.shared.image(book.coverUrl, api: api)
+        }
     }
 }
 

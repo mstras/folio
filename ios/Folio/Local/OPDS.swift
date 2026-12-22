@@ -34,7 +34,7 @@ enum OPDS {
 
     /// Credentials are only sent to the library's own host (covers on a CDN get a plain request).
     static func request(_ s: LibraryRef, _ url: String, method: String = "GET", body: Data? = nil, headers extra: [String: String] = [:], timeout: TimeInterval = 20) throws -> URLRequest {
-        guard let u = URL(string: url), u.scheme?.hasPrefix("http") == true else { throw LocalError(400, "That address doesn't look right: \(url)") }
+        guard let u = URL(string: url), let scheme = u.scheme?.lowercased(), scheme == "http" || scheme == "https" else { throw LocalError(400, "That address doesn't look right: \(url)") }
         var r = URLRequest(url: u, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         r.httpMethod = method
         r.httpBody = body
@@ -253,7 +253,7 @@ enum ABS {
         let seriesName = md.str("seriesName").nilIfEmpty ?? md.list("series").first?.str("name") ?? ""
         var e = Entry(id: id, kind: "book", title: md.str("title").nilIfEmpty ?? id)
         e.authors = authors
-        e.summary = md.str("description").reReplace("<[^>]+>", "")
+        e.summary = stripHtml(md.str("description"))
         e.categories = md["genres"] as? [String] ?? []
         e.series = seriesName.reReplace("\\s*#[\\d.]+$", "")
         e.seriesIndex = seriesName.reMatch("#([\\d.]+)$")?[1] ?? md.list("series").first?.str("sequence") ?? ""
@@ -269,7 +269,7 @@ enum ABS {
     }
 
     static func feed(_ s: LibraryRef, _ url: String) async throws -> ParsedFeed {
-        guard let comps = URLComponents(string: url), let m = comps.path.reMatch("/api/libraries/([^/]+)/items$") else {
+        guard let comps = URLComponents(string: url), comps.path.reTest("/api/libraries/([^/]+)/items$") else {
             let libs = try await json(s, "/api/libraries").list("libraries")
             var f = ParsedFeed()
             f.title = "Audiobookshelf"
@@ -283,10 +283,10 @@ enum ABS {
             f.newest = f.entries.first?.href ?? ""
             return f
         }
-        _ = m
         let q = Dictionary((comps.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { a, _ in a })
         let page = Int(q["page"] ?? "0") ?? 0, limit = Int(q["limit"] ?? "50") ?? 50
-        let data = try await json(s, comps.percentEncodedPath + (comps.percentEncodedQuery.map { "?" + $0 } ?? ""))
+        let (raw, _) = try await OPDS.fetch(s, url)
+        let data = (try? jsonObject(raw) as? JSON) ?? [:]
         var f = ParsedFeed()
         f.entries = data.list("results").filter { $0.str("mediaType") != "podcast" }.map { entry(s, $0) }
         if Double((page + 1) * limit) < data.num("total") {

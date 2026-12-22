@@ -103,19 +103,39 @@ func queryEncode(_ s: String) -> String {
     return s.addingPercentEncoding(withAllowedCharacters: allowed) ?? s
 }
 
+/// Normalizes a library URL for comparison (lowercases scheme/host and trims trailing slashes).
+func normalizeLibraryURL(_ raw: String) -> String {
+    let trimmed = raw.trimmed
+    guard var comps = URLComponents(string: trimmed) else { return trimmed.reReplace("/+$", "").lowercased() }
+    comps.scheme = comps.scheme?.lowercased()
+    comps.host = comps.host?.lowercased()
+    while comps.path.hasSuffix("/") && comps.path.count > 1 { comps.path.removeLast() }
+    if comps.path == "/" { comps.path = "" }
+    return (comps.string ?? trimmed).reReplace("/+$", "")
+}
+
+private enum ISOFormatters {
+    static let lock = NSLock()
+    static let frac: ISO8601DateFormatter = { let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f }()
+    static let std = ISO8601DateFormatter()
+    static let date: ISO8601DateFormatter = { let f = ISO8601DateFormatter(); f.formatOptions = [.withFullDate]; return f }()
+}
+
 /// ISO-8601 parse that accepts fractional seconds and plain dates; returns epoch ms or 0.
 func parseDateMs(_ s: String?) -> Double {
     guard let s, !s.isEmpty else { return 0 }
-    let f1 = ISO8601DateFormatter(); f1.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    let f2 = ISO8601DateFormatter()
-    let f3 = ISO8601DateFormatter(); f3.formatOptions = [.withFullDate]
-    for f in [f1, f2, f3] { if let d = f.date(from: s) { return d.timeIntervalSince1970 * 1000 } }
+    ISOFormatters.lock.lock()
+    defer { ISOFormatters.lock.unlock() }
+    if let d = ISOFormatters.frac.date(from: s) ?? ISOFormatters.std.date(from: s) ?? ISOFormatters.date.date(from: s) {
+        return d.timeIntervalSince1970 * 1000
+    }
     return 0
 }
 
 func isoString(ms: Double) -> String {
-    let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    return f.string(from: Date(timeIntervalSince1970: ms / 1000))
+    ISOFormatters.lock.lock()
+    defer { ISOFormatters.lock.unlock() }
+    return ISOFormatters.frac.string(from: Date(timeIntervalSince1970: ms / 1000))
 }
 
 // MARK: - JSON helpers for loosely typed bodies (OPDS 2, Audiobookshelf, AI providers)

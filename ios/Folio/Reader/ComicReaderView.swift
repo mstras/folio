@@ -9,6 +9,7 @@ struct ComicReaderView: View {
     @State private var pages: [ComicPage] = []
     @State private var error: String?
     @State private var index = 0          // index into `spreads`
+    @State private var currentPage = 0    // actual 0-based page index, preserved across rotation
     @State private var prefs = ReaderPrefs.load()
     @State private var chrome = false
     @State private var showGrid = false
@@ -30,7 +31,7 @@ struct ComicReaderView: View {
         ZStack {
             Color.black.ignoresSafeArea()
             if pages.isEmpty {
-                VStack(spacing: 14) { if let error { Text(error).foregroundStyle(.red); Button("Close") { dismiss() } } else { ShelfLoader(size: 34); Text("Opening comic…").font(.footnote).foregroundStyle(.secondary) } }
+                VStack(spacing: 14) { if let error { Text(error).foregroundStyle(.red).multilineTextAlignment(.center); Button("Close") { dismiss() } } else { ShelfLoader(size: 34); Text("Opening comic…").font(.footnote).foregroundStyle(.secondary) } }
             } else {
                 TabView(selection: $index) {
                     ForEach(Array(spreads.enumerated()), id: \.offset) { i, group in
@@ -48,10 +49,20 @@ struct ComicReaderView: View {
         .statusBarHidden(!chrome)
         .sheet(isPresented: $showGrid) { grid }
         .task { await load() }
-        .onChange(of: index) { save() }
+        .onChange(of: index) {
+            if spreads.indices.contains(index), let first = spreads[index].first { currentPage = first }
+            save()
+        }
         .onChange(of: prefs) { _, p in p.save() }
-        .onChange(of: vSize) { let page = spreads.indices.contains(index) ? spreads[index].first ?? 0 : 0; DispatchQueue.main.async { index = spreads.firstIndex { $0.contains(page) } ?? 0 } }
-        .onDisappear { session?.stop(); LiveActivityManager.shared.end() }
+        .onChange(of: vSize) {
+            let target = currentPage
+            DispatchQueue.main.async { index = spreads.firstIndex { $0.contains(target) } ?? 0 }
+        }
+        .onChange(of: prefs.comicFit) {
+            let target = currentPage
+            DispatchQueue.main.async { index = spreads.firstIndex { $0.contains(target) } ?? 0 }
+        }
+        .onDisappear { flushProgress(); session?.stop(); LiveActivityManager.shared.end() }
     }
 
     @ViewBuilder private func spreadView(_ group: [Int]) -> some View {
@@ -79,7 +90,8 @@ struct ComicReaderView: View {
             Spacer()
             HStack {
                 Text(pageLabel).font(.caption.monospacedDigit()).frame(width: 80, alignment: .leading)
-                Slider(value: Binding(get: { Double(index) }, set: { index = Int($0.rounded()) }), in: 0...Double(max(spreads.count - 1, 1)), step: 1)
+                Slider(value: Binding(get: { Double(index) }, set: { index = min(max(0, Int($0.rounded())), max(spreads.count - 1, 0)) }), in: 0...Double(max(spreads.count - 1, 1)), step: 1)
+                    .disabled(spreads.count <= 1)
                     .environment(\.layoutDirection, prefs.comicRTL ? .rightToLeft : .leftToRight)
             }.padding(16).background(.bar)
         }
@@ -91,7 +103,7 @@ struct ComicReaderView: View {
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 12)], spacing: 14) {
                     ForEach(pages) { p in
-                        Button { index = spreads.firstIndex { $0.contains(p.index) } ?? 0; showGrid = false } label: {
+                        Button { currentPage = p.index; index = spreads.firstIndex { $0.contains(p.index) } ?? 0; showGrid = false } label: {
                             VStack(spacing: 4) { ComicImage(page: p, fit: "page").frame(height: 140).clipShape(RoundedRectangle(cornerRadius: 6)); Text("\(p.index + 1)").font(.caption2).foregroundStyle(.secondary) }
                         }.buttonStyle(.plain)
                     }
@@ -105,7 +117,8 @@ struct ComicReaderView: View {
         do {
             let r: PagesResponse = try await api.send("/api/books/\(book.id)/pages")
             pages = r.pages
-            let start = min(Int(book.progress.locator) ?? 0, max(r.count - 1, 0))
+            let start = min(max(0, Int(book.progress.locator) ?? 0), max(r.count - 1, 0))
+            currentPage = start
             index = spreads.firstIndex { $0.contains(start) } ?? 0
             let s = SessionTracker(bookId: book.id, api: api); s.start(); session = s
             LiveActivityManager.shared.start(book: book, percent: book.progress.percent, detail: "Page \(start + 1) of \(r.count)", minutesToday: app.stats?.today.minutes ?? 0, goal: app.stats?.today.goal ?? 20)
@@ -120,9 +133,20 @@ struct ComicReaderView: View {
         saveTask?.cancel()
         saveTask = Task {
             try? await Task.sleep(for: .milliseconds(700)); guard !Task.isCancelled else { return }
-            struct P: Encodable { let locator: String; let percent: Double; let chapterIndex: Int; let chapterTitle: String; let chapterFraction: Double }
-            _ = try? await api.send("/api/books/\(book.id)/progress", method: "PUT", body: P(locator: "\(first)", percent: pct, chapterIndex: last, chapterTitle: "Page \(last + 1)", chapterFraction: 1), as: OK.self)
+            await sendProgress(api: api, first: first, last: last, pct: pct)
         }
+    }
+    private func flushProgress() {
+        guard saveTask != nil else { return }
+        saveTask?.cancel(); saveTask = nil
+        guard spreads.indices.contains(index), let api = app.api else { return }
+        let last = spreads[index].last ?? 0, first = spreads[index].first ?? 0
+        let pct = pages.count > 1 ? Double(last) / Double(pages.count - 1) : 1
+        Task { await sendProgress(api: api, first: first, last: last, pct: pct) }
+    }
+    private func sendProgress(api: APIClient, first: Int, last: Int, pct: Double) async {
+        struct P: Encodable { let locator: String; let percent: Double; let chapterIndex: Int; let chapterTitle: String; let chapterFraction: Double }
+        _ = try? await api.send("/api/books/\(book.id)/progress", method: "PUT", body: P(locator: "\(first)", percent: pct, chapterIndex: last, chapterTitle: "Page \(last + 1)", chapterFraction: 1), as: OK.self)
     }
 }
 

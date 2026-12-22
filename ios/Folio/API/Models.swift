@@ -17,7 +17,7 @@ struct Source: Codable, Identifiable, Hashable {
     var color: String?
     var shortcuts: [Shortcut]?
     var error: String?
-    var typeLabel: String { ["calibre-web": "Calibre-Web", "calibre": "Calibre", "komga": "Komga", "kavita": "Kavita"][type] ?? "OPDS catalog" }
+    var typeLabel: String { ["calibre-web": "Calibre-Web", "calibre": "Calibre", "komga": "Komga", "kavita": "Kavita", "audiobookshelf": "Audiobookshelf"][type] ?? "OPDS catalog" }
 }
 
 struct Acquisition: Codable, Hashable { let href: String; let type: String?; let format: String? }
@@ -51,10 +51,10 @@ struct Entry: Codable, Identifiable, Hashable {
     var authorLine: String { (authors ?? []).joined(separator: ", ") }
     var imagePath: String? { [thumbUrl, coverUrl].compactMap { $0 }.first { !$0.isEmpty } }
     var isNew: Bool {
-        guard opened != true, let u = updated, let d = ISO8601DateFormatter().date(from: u) ?? Self.frac.date(from: u) else { return false }
-        return Date().timeIntervalSince(d) < 14 * 86400
+        guard opened != true else { return false }
+        let ms = parseDateMs(updated)
+        return ms > 0 && Date().timeIntervalSince1970 * 1000 - ms < 14 * 86400 * 1000
     }
-    private static let frac: ISO8601DateFormatter = { let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f }()
     var readable: Bool { ["epub", "pdf", "audio", "cbz", "cbr"].contains(format ?? "") }
 }
 
@@ -182,3 +182,31 @@ struct ComicPage: Codable, Hashable, Identifiable { let index: Int; let name: St
 struct PagesResponse: Codable { let count: Int; let pages: [ComicPage] }
 struct BookCharacter: Codable, Hashable, Identifiable { let name: String; let aka: String; let role: String; let description: String; let fromEarlierBook: Bool; var id: String { name } }
 struct Definition: Codable { struct Meaning: Codable, Hashable { let partOfSpeech: String; let definitions: [String] }; let word: String; let source: String; let phonetic: String; let meanings: [Meaning] }
+
+/// Full server export payload returned by `GET /api/export` for moving from a Folio server to on-device mode.
+struct ServerExport: Decodable {
+    struct ExportSource: Decodable {
+        let id: Int; let name: String; let type: String; let url: String
+        let username: String?; let password: String?; let recentUrl: String?; let color: String?; let sort: Int?
+    }
+    struct ExportBook: Decodable {
+        let id: String; let sourceId: Int?; let title: String; let authors: String?
+        let series: String?; let seriesIndex: String?; let summary: String?; let cover: String?
+        let acqHref: String; let acqType: String?; let format: String?; let absId: String?
+        let addedAt: Double?; let lastOpened: Double?; let finishedAt: Double?; let archivedAt: Double?
+        let locator: String?; let percent: Double?; let chapterIndex: Int?; let chapterTitle: String?; let chapterFraction: Double?; let progressAt: Double?
+    }
+    struct ExportSession: Decodable {
+        let id: String; let bookId: String; let day: String; let startedAt: Double?
+        let seconds: Int?; let pages: Int?; let percentStart: Double?; let percentEnd: Double?; let mode: String?
+    }
+    struct ExportAnnotation: Decodable {
+        let id: String; let bookId: String; let kind: String; let locator: String
+        let text: String?; let note: String?; let color: String?; let chapterTitle: String?; let createdAt: Double?
+    }
+    let sources: [ExportSource]
+    let books: [ExportBook]
+    let sessions: [ExportSession]
+    let annotations: [ExportAnnotation]
+    let settings: ServerSettings?
+}
