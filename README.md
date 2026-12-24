@@ -146,4 +146,5 @@ cd server && npm install && npm run dev   # http://localhost:8080
 `GET /api/recent`, `GET /api/sources`, `GET /api/sources/:id/feed?url=`, `GET /api/search?q=`, `POST /api/books`, `GET /api/books/:id/file`, `PUT /api/books/:id/progress`, `POST /api/sessions`, `GET /api/stats`, `POST /api/books/:id/recap` → `GET /api/recap/:job`, annotations under `/api/books/:id/annotations`.
 
 ## License
-MIT
+
+[MIT](LICENSE) © 2026 Michael Strasser. Folio bundles epub.js, JSZip and the Atkinson Hyperlegible, Literata and OpenDyslexic fonts under their own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
