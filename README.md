@@ -147,4 +147,4 @@ cd server && npm install && npm run dev   # http://localhost:8080
 
 ## License
 
-[MIT](LICENSE) © 2026 Michael Strasser. Folio bundles epub.js, JSZip and the Atkinson Hyperlegible, Literata and OpenDyslexic fonts under their own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Copyright © 2026 Michael Strasser. All rights reserved. The source code is published for viewing only: it may not be used, copied, modified, hosted or redistributed without written permission. See [LICENSE](LICENSE). Versions released before December 23, 2026 were published under the MIT license. Folio bundles epub.js, JSZip and the Atkinson Hyperlegible, Literata and OpenDyslexic fonts under their own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

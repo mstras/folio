@@ -1,6 +1,6 @@
 # Third-party notices
 
-Folio is MIT-licensed (see LICENSE). It bundles the following third-party software and fonts, each under its own license.
+Folio itself is proprietary (see LICENSE). It bundles the following third-party software and fonts, each under its own license.
 
 ## epub.js
 
